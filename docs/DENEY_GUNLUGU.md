@@ -1,0 +1,40 @@
+# Deney günlüğü (final aşaması)
+
+Her karar, değişiklik, denenen değer ve sonucu buraya **tarih sırasıyla** yazılır. Hiçbir satır silinmez. Bir karar
+değişirse eski satır kalır, yeni satır neden değiştiğini söyler. Raporun yöntem, deney düzeni ve sınırlılık bölümleri
+ile "neleri denedik" eki bu dosyadan yazılır. Sayıların kaynağı satırda belirtilir (dosya veya commit).
+
+Veri sorunları ayrıca `docs/VERI_SORUNLARI.md`'de. Sonuç dosyaları her protokol sürümünde ayrı klasöre yazılır
+(aşağıda "Protokol sürümleri"); eski sürümün sonucu silinmez.
+
+## Protokol sürümleri
+
+| Sürüm | Tarih | Dış kat | İç doğrulama | Ölçekleme | Durum |
+|---|---|---|---|---|---|
+| P1 | 2026-12-19 | 5 ev grubu {H1}{H3}{H4}{H5}{H2+H6} | her eğitim evinin son %20'si, 6 sa boşluk | eğitim evlerinden, kırpma yok → ±10 kırpma | **bırakıldı** (bkz. G-07) |
+| P2 | 2026-12-19 | aynı | ayrı ev: H5 (kat 3'te H4) | eğitim evlerinden, ±10 kırpma | geçerli |
+
+## Günlük
+
+| No | Tarih | Ne | Neden / kanıt | Sonuç / karar |
+|---|---|---|---|---|
+| G-01 | 2026-12-19 | Modaliteler: A = görüntü, B = ortam zaman serisi, C = ses (ek deney) | Görüntünün çöktüğü yer karanlık (pencerelerin %30,9'u yalnız karanlık kare, fig07); gece ortam (CO2/nem) birikir, ses susar → B en tamamlayıcı aday | sahip onayı |
+| G-02 | 2026-12-19 | Dış kat: 5 ev grubu, H2+H6 birlikte | Yönerge 5 dış kat + grup bölmesi ister; 6 evden 5 grup. Tek kişilik iki ev birleşince 2+'sız test katı 2 → 1 | sahip onayı; {H2+H6} testinde 2+ yalnız 91 örnek (%0,2) → o katın macro-F1'i ≥%1 payı olan sınıflarla |
+| G-03 | 2026-12-19 | Örnekleme: dakikada 1 pencere (stride 6) → 218.655 örnek | Komşu pencerelerin etiketi %99,95 aynı (fig03); bilgi kaybı az, hesap 6 kat azalır | `src/pack.py`; kat × sınıf tablosu pack öz-testinde |
+| G-04 | 2026-12-19 | Görüntü: pencere başına tek kare (orta kare); 3 kare yalnız ek deney A6 | Etiket 10 sn'lik; 32×32 sahne 10 sn'de az değişir; 10 kare = video modalitesi (başka model ailesi) | sahip onayı |
+| G-05 | 2026-12-19 | Ölçekleme yalnız eğitim evlerinden (vizede her hub kendi verisiyle, test dahil) | Final yönergesi: scaling yalnız eğitim tarafında fit | `src/data.py fit_norm`; vize yöntemi ek deney R2 olarak kalır |
+| G-06 | 2026-12-19 | z-skoru ±10'a kırpıldı | Eğitimde neredeyse sabit kanal test evinde oynayınca z yüz binlere çıktı → float16 taşması → NaN kayıp (Mac duman testi, env_tcn). Etki: test değerlerinin %0,04–1,31'i; en kötü {H3} 5. yuva ışığı %30,4 | `docs/VERI_SORUNLARI.md` satırı |
+| G-07 | 2026-12-19 | İç doğrulama P1 → P2 (ayrı ev) | P1'de aynı evden doğrulama ev tanımayı ölçtü: env_tcn kat 0 doğrulama F1 0,662 / test 0,385 (lr 3e-4) ve 0,649 / 0,290 (lr 1e-3); LR görüntü kat 0 doğrulama 0,524 / test 0,180. P2 ile env_tcn kat 0 lr 3e-4: doğrulama 0,476 / test 0,323 | P2 geçerli. P1 koşuları durduruldu; sayıları burada, referans özetleri commit `8921aee` `results/metrics_summary.csv` |
+| G-08 | 2026-12-19 | Referans modeller (P1) | majority 0,120 · LR saat 0,399 · LR ses 0,392 · LR ortam 0,333 · LR görüntü+ortam 0,239 · LR görüntü 0,175 (pooled Macro-F1). LR görüntü ROC-AUC 0,36 < 0,5: eve özgü ipucu test evinde ters işliyor | Saat kısayolu en güçlü referans → derin modellerin geçmesi gereken çıta. P2 ile yeniden koşulacak |
+| G-09 | 2026-12-19 | Mac'te yerel eğitim denemeleri durduruldu | Görüntülü füzyon Mac'in GPU belleğini aştı (MPS 8,96 GB / 9,07 GB sınır), takas 3,5 GB; makine aşırı yavaşladı, uygulama kapandı | Kural: Mac'te model eğitimi/çıkarımı yok. Mac yalnız kod, git, küçük kontroller. Bütün hesap Colab'da |
+| G-10 | 2026-12-19 | Colab GPU seçimi: L4 | T4 bfloat16 karışık hassasiyeti desteklemiyor (kodumuz bf16); A100 ~3 kat kota harcıyor, küçük modellerimizde hız kazancı bunu karşılamıyor | L4 (24 GB) + iki paralel kuyruk; GPU kullanımı %100 ölçüldü |
+| G-11 | 2026-12-19 | Ezber ve görsel kontrol yapılmadan tam koşu başlatılmıştı → durduruldu | Sahip uyarısı: doğruluk kanıtlanmadan hesap harcanmamalı | Tam koşudan önce doğrulama aşaması (V1–V4, aşağıda) |
+
+## Tam koşudan önce doğrulama aşaması (açık)
+
+| No | Kontrol | Geçme ölçütü | Durum |
+|---|---|---|---|
+| V1 | 6 örnek pencere: mozaik görüntü + 30 dk ortam eğrisi + ses + etiket, ham örneklerle (data/samples) karşılaştırma | aynı zaman, aynı sahne, etiketle tutarlı | açık |
+| V2 | Ezber testi: 9 model × 512 örnek | eğitim doğruluğu ≥ %95 (öğrenme yolu çalışıyor) | açık |
+| V3 | Süre/kota ölçümü: her aileden bir kat tam koşu | gerçek dakika ve CU → bütçe tablosu | açık |
+| V4 | Ayar tablosu sahibe sunulur: doğrulama evi, LR'ler, epoch bütçesi, sabır | sahip onayı | açık |
