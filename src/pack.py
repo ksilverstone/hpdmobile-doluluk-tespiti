@@ -11,7 +11,8 @@ diske önceden ölçeklenmiş veri yazmak sızıntı olurdu.
 
 Dış katlar (R§2.3, R§5 "5 dış fold"; gruplar = ev): {H1} {H3} {H4} {H5} {H2+H6}.
   H2 ve H6 tek kişilik evler (2+ sınıfı yok) → aynı katta; böylece 2+'sız test katı 2'den 1'e iner.
-İç doğrulama: her evin son %20'si, öncesinde 6 saat atılan boşluk (src/split.py inner_split, vizeyle aynı).
+meta.part (her evin son %20'si + 6 sa boşluk, vizedeki iç bölme) yalnız bilgi amaçlı tutulur; finalde iç doğrulama
+ayrı bir evdir (src/data.py VAL_HOME).
 
 Çıktı (data/pack/):
     meta.parquet   sample_id, home, fold, part (train/gap/val), ts, hour, y, number, row, mask oranları

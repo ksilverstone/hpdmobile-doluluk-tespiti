@@ -30,12 +30,22 @@ def load(pack=PACK):
     return P
 
 
+# İç doğrulama = eğitimde olmayan AYRI BİR EV (grup bazlı iç bölme, R§2.3 "kişi/oturum → GroupKFold").
+# Neden: ilk denemede (env_tcn, kat 0) aynı evlerin son %20'siyle doğrulama F1 0,65, yeni evdeki test F1 0,29–0,39 çıktı.
+# Aynı evden doğrulama, modelin "bu evi tanıma" becerisini ölçüyor; HP ve early stopping seçimi de buna göre kayıyor.
+# Testte sorulan soru "hiç görmediği evde çalışır mı?" olduğu için doğrulama da hiç görülmemiş bir evden gelmeli.
+# H5 seçildi: üç sınıfı da dengeli içeren (bkz. veri_ozeti) en küçük çok kişilik ev → eğitimden en az veri alır.
+# H5 testteyken (kat 3) yerine H4 (aynı gerekçe, ikinci en küçük çok kişilik ev).
+VAL_HOME = {0: "H5", 1: "H5", 2: "H5", 3: "H4", 4: "H5"}
+
+
 def split(meta, k):
     """k. dış kat → (eğitim, doğrulama, test) örnek indeksleri.
-    Test = k. katın evlerinin bütün örnekleri. Eğitim/doğrulama = diğer evlerin 'train'/'val' dilimleri ('gap' atılır)."""
+    Test = k. katın evleri. Doğrulama = VAL_HOME[k] evinin bütün örnekleri. Eğitim = kalan evlerin bütün örnekleri."""
+    home = meta["home"].to_numpy()
     test = meta["fold"].to_numpy() == k
-    part = meta["part"].to_numpy()
-    return np.flatnonzero(~test & (part == "train")), np.flatnonzero(~test & (part == "val")), np.flatnonzero(test)
+    val = home == VAL_HOME[k]
+    return np.flatnonzero(~test & ~val), np.flatnonzero(val), np.flatnonzero(test)
 
 
 def env_window(P, rows, L=ENV_LEN):
@@ -115,8 +125,9 @@ if __name__ == "__main__":
     m = P["meta"]
     for k in range(N_FOLDS):
         tr, va, te = split(m, k)
-        assert not set(m.home.iloc[te]) & set(m.home.iloc[tr]) and not set(m.home.iloc[te]) & set(m.home.iloc[va])
-        assert (m.part.iloc[tr] == "train").all() and (m.part.iloc[va] == "val").all()
+        H = [set(m.home.iloc[ix]) for ix in (tr, va, te)]
+        assert not (H[0] & H[1] or H[0] & H[2] or H[1] & H[2]), "eğitim/doğrulama/test evleri ayrık olmalı"
+        assert len(tr) + len(va) + len(te) == len(m)
     tr, va, te = split(m, 0)
     st = fit_norm(P, tr)
     X = inputs(P, tr[:512], st)
