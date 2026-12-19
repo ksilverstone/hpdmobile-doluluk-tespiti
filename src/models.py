@@ -181,60 +181,78 @@ class Unimodal(nn.Module):
         return self.head(self.enc(batch)[0]), {}
 
 
+FEAT_DIM = {"img": 95, "env": 100, "aud": 20}   # data.features çıktısı
+
+
 class EarlyFusion(nn.Module):
-    """Düşük seviye özellikler (görüntü 95 + ortam 100) birleştirilip tek ortak ağa girer (R§4 early)."""
+    """Düşük seviye özellikler (görüntü 95 + ortam 100 + ses 20) birleştirilip tek ortak ağa girer (R§4 early).
+    drop: [B, N] bool → o modalitenin özellik dilimi 0'lanır (modality dropout ve dayanıklılık testi)."""
 
-    def __init__(self, d_in, d=256):
+    def __init__(self, mods, d=256):
         super().__init__()
-        self.net = nn.Sequential(nn.Linear(d_in, d), nn.GELU(), nn.Dropout(0.2), nn.Linear(d, d), nn.GELU(),
-                                 nn.Dropout(0.2), nn.Linear(d, N_CLASSES))
+        self.mods = list(mods)
+        self.net = nn.Sequential(nn.Linear(sum(FEAT_DIM[m] for m in mods), d), nn.GELU(), nn.Dropout(0.2),
+                                 nn.Linear(d, d), nn.GELU(), nn.Dropout(0.2), nn.Linear(d, N_CLASSES))
 
-    def forward(self, batch):
-        return self.net(batch["feat"]), {}
+    def forward(self, batch, drop=None):
+        x = batch["feat"]
+        if drop is not None:
+            keep = torch.cat([(~drop[:, i:i + 1]).float().expand(-1, FEAT_DIM[m]) for i, m in enumerate(self.mods)], 1)
+            x = x * keep
+        return self.net(x), {}
 
 
 class Fusion(nn.Module):
-    """İki kodlayıcı + birleşim. kind ∈ intermediate | concat | gated ; fixed_gate → g = 0,5 (A3)."""
+    """N kodlayıcı (2 ya da 3 modalite) + birleşim. kind ∈ intermediate | concat | gated ; fixed_gate → eşit ağırlık (A3).
+    encs: [("img", "vit_small"), ("env", "tcn"), ("aud", "patchtst")] gibi.
+    - concat (representation-level / intermediate concatenation, R§4.1): gömmeler yan yana → başlık.
+    - intermediate (cross-attention): her modalitenin token'ları öteki modalitelerin token'larına bakar.
+    - gated: w = softmax_m(W[h1;…;hN] + b), z = Σ w_m ⊙ h_m. İki modalitede softmax = sigmoid(farklar), yani
+      yönergedeki g = sigmoid(W[hA;hB]+b), z = g⊙hA + (1−g)⊙hB'nin aynısı; N modaliteye doğal genelleme.
+      Eksik (düşürülmüş) modalitenin ağırlığı 0'a zorlanır; ağırlık kalan modalitelere dağılır."""
 
-    def __init__(self, a, b, kind, d=256, heads=4, fixed_gate=False, freeze_a=False):
+    def __init__(self, encs, kind, d=256, heads=4, fixed_gate=False):
         super().__init__()
-        self.A, self.B = Encoder(*a, freeze=freeze_a), Encoder(*b)
-        self.kind, self.fixed_gate = kind, fixed_gate
-        self.pa, self.pb = nn.Linear(self.A.dim, d), nn.Linear(self.B.dim, d)
+        self.encs = nn.ModuleList([Encoder(*e) for e in encs])
+        self.mods = [e[0] for e in encs]
+        self.kind, self.fixed_gate, N = kind, fixed_gate, len(encs)
+        self.proj = nn.ModuleList([nn.Linear(e.dim, d) for e in self.encs])
         if kind == "intermediate":
-            self.a2b = nn.MultiheadAttention(d, heads, batch_first=True, dropout=0.1)
-            self.b2a = nn.MultiheadAttention(d, heads, batch_first=True, dropout=0.1)
-            self.na, self.nb = nn.LayerNorm(d), nn.LayerNorm(d)
-            d_out = 2 * d
+            self.att = nn.ModuleList([nn.MultiheadAttention(d, heads, batch_first=True, dropout=0.1) for _ in encs])
+            self.norm = nn.ModuleList([nn.LayerNorm(d) for _ in encs])
+            d_out = N * d
         elif kind == "concat":
-            d_out = 2 * d
+            d_out = N * d
         else:
-            self.gate = nn.Linear(2 * d, d)
+            self.gate = nn.Linear(N * d, N * d)
             d_out = d
         self.head = nn.Sequential(nn.Dropout(0.2), nn.Linear(d_out, N_CLASSES))
 
     def forward(self, batch, drop=None):
-        """drop: [B, 2] bool — eğitimde modality dropout ya da robustness testinde düşürülen modalite (True = yok)."""
-        ea, ta = self.A(batch)
-        eb, tb = self.B(batch)
-        ha, hb = self.pa(ea), self.pb(eb)
-        if drop is not None:
-            keep = (~drop).float()
-            ha, hb = ha * keep[:, :1], hb * keep[:, 1:]
+        """drop: [B, N] bool — eğitimde modality dropout ya da dayanıklılık testinde düşürülen modalite (True = yok)."""
+        outs = [e(batch) for e in self.encs]
+        B, N = outs[0][0].shape[0], len(outs)
+        keep = torch.ones(B, N, device=outs[0][0].device) if drop is None else (~drop).float()
+        h = torch.stack([p(e) for p, (e, _) in zip(self.proj, outs)], 1) * keep[..., None]      # [B, N, d]
         info = {}
         if self.kind == "intermediate":
-            qa, qb = self.pa(ta), self.pb(tb)
-            if drop is not None:
-                qa, qb = qa * keep[:, :1, None], qb * keep[:, 1:, None]
-            za = self.na(qa + self.a2b(qa, qb, qb, need_weights=False)[0]).mean(1)   # A, B'ye bakar
-            zb = self.nb(qb + self.b2a(qb, qa, qa, need_weights=False)[0]).mean(1)   # B, A'ya bakar
-            z = torch.cat([za, zb], -1)
+            q = [p(t) * keep[:, i, None, None] for i, (p, (_, t)) in enumerate(zip(self.proj, outs))]
+            z = []
+            for i in range(N):
+                kv = torch.cat([q[j] for j in range(N) if j != i], 1)                         # öteki modaliteler
+                z.append(self.norm[i](q[i] + self.att[i](q[i], kv, kv, need_weights=False)[0]).mean(1))
+            z = torch.cat(z, -1)
         elif self.kind == "concat":
-            z = torch.cat([ha, hb], -1)
+            z = h.flatten(1)
         else:
-            g = torch.full_like(ha, 0.5) if self.fixed_gate else torch.sigmoid(self.gate(torch.cat([ha, hb], -1)))
-            z = g * ha + (1 - g) * hb
-            info["gate"] = g.mean(1)            # örnek başına ortalama görüntü ağırlığı (rapor: dağılım, ≥5 örnek)
+            if self.fixed_gate:
+                logit = torch.zeros_like(h)
+            else:
+                logit = self.gate(h.flatten(1)).view_as(h)
+            logit = logit.masked_fill(keep[..., None] == 0, float("-inf"))
+            w = torch.softmax(logit.float(), 1).to(h.dtype)                                    # [B, N, d]
+            z = (w * h).sum(1)
+            info["gate"] = w.mean(2)           # örnek başına modalite ağırlığı [B, N] (rapor: dağılım, ≥5 örnek)
         return self.head(z), info
 
 
@@ -254,9 +272,16 @@ if __name__ == "__main__":
             assert out.shape == (B, 3), (mod, arch)
             e, t = Encoder(mod, arch)(batch)
             assert t.dim() == 3 and e.shape[0] == B
+    encs = [("env", "tcn"), ("aud", "patchtst"), ("env", "tst")]       # 3 kodlayıcı (görüntüsüz, CPU'da hızlı)
     for kind in ["intermediate", "concat", "gated"]:
-        m = Fusion(("env", "tcn"), ("aud", "patchtst"), kind)
-        out, info = m(batch, drop=torch.tensor([[True, False]] * B))
-        assert out.shape == (B, 3)
-    assert torch.allclose(Fusion(("env", "tcn"), ("aud", "tcn"), "gated", fixed_gate=True)(batch)[1]["gate"], torch.tensor(0.5))
+        for n in (2, 3):
+            out, info = Fusion(encs[:n], kind)(batch, drop=torch.tensor([[True] + [False] * (n - 1)] * B))
+            assert out.shape == (B, 3) and torch.isfinite(out).all(), (kind, n)
+    g = Fusion(encs, "gated", fixed_gate=True)(batch)[1]["gate"]
+    assert torch.allclose(g, torch.full((B, 3), 1 / 3))
+    g = Fusion(encs, "gated")(batch, drop=torch.tensor([[True, False, False]] * B))[1]["gate"]
+    assert (g[:, 0] == 0).all() and torch.allclose(g.sum(1), torch.ones(B)), "düşen modalitenin ağırlığı 0, toplam 1"
+    ef = EarlyFusion(["img", "env", "aud"])
+    out, _ = ef({"feat": torch.randn(B, 215)}, drop=torch.tensor([[False, True, False]] * B))
+    assert out.shape == (B, 3)
     print("ok")

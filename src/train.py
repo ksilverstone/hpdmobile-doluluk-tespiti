@@ -1,15 +1,16 @@
 """Tek komutla bir deney: model × dış kat × hiperparametre ayarı. Colab'da GPU ile çalışır; Mac'te --smoke ile CPU denemesi.
 
     python src/train.py img_vit_small --fold 0 --hp 0
-    python src/train.py fuse_gated --a img:vit_small --b env:tcn --fold 0 --hp 0
+    python src/train.py fuse_gated --mods img:vit_small,env:tcn,aud:patchtst --fold 0 --hp 0
     python src/train.py all-folds img_vit_small          # 5 kat × 2 HP, biteni atlar
     python src/train.py select img_vit_small             # her katta doğrulamada iyi olan HP → results/oof, results/val
 
 Model kimlikleri:
     img_{resnet50,vit_small,swin_tiny}   env_{tcn,patchtst,tst}   aud_{tcn,patchtst,tst}   (tek modalite)
     img_<arch>_frozen                    (A4: dondurulmuş görüntü kodlayıcı)
-    fuse_early                           (düşük seviye özellik → ortak MLP)
-    fuse_intermediate · fuse_concat (A2) · fuse_gated · fuse_gated_fixed (A3)  (--a ve --b kodlayıcı çifti)
+    fuse_early --mods img,env,aud        (düşük seviye özellik → ortak MLP)
+    fuse_intermediate · fuse_concat (A2) · fuse_gated · fuse_gated_fixed (A3)  (--mods ile 2 ya da 3 kodlayıcı)
+    Füzyon koşusunun kimliği modaliteleri taşır: fuse_gated-img+env+aud, fuse_gated-img+env (A1 ikilileri) …
     *_nodrop                             (R1: modality dropout'suz eğitim)
 
 Kayıt (R§3.2): her koşu → <RESULTS_DIR>/runs/<model>@hp<h>/fold<k>.json (ayarlar, parametre sayısı, epoch geçmişi,
@@ -43,31 +44,44 @@ DEV = os.environ.get("DEVICE") or ("cuda" if torch.cuda.is_available() else "mps
 HP = {"pretrained": [{"lr": 1e-4}, {"lr": 3e-4}], "scratch": [{"lr": 3e-4}, {"lr": 1e-3}]}
 EPOCH_SAMPLES = 60_000   # bir "epoch" = eğitimden rastgele 60 bin örnek (komşu pencereler benzer; tam tur gereksiz)
 MAX_EPOCHS, PATIENCE = 15, 3
-DROP_P = 0.1             # modality dropout: her örnekte A'yı %10, B'yi %10 olasılıkla düşür (ikisi birden asla)
+DROP_P = 0.1             # modality dropout: her modalite örnek başına %10 olasılıkla düşer; aynı anda en fazla biri
+KEYS = {"img": ["img"], "env": ["env", "env_mask"], "aud": ["aud", "aud_mask"]}
 
 
-def spec(model_id, a=None, b=None):
-    """Model kimliği → (yapıcı, kullanılan girdi anahtarları, LR grubu, modality dropout açık mı)."""
+def parse_mods(mods):
+    """'img:vit_small,env:tcn,aud:patchtst' → [('img','vit_small'), …];  early için 'img,env,aud' → [('img',None), …]"""
+    if not mods:
+        return []
+    return [tuple(m.split(":")) if ":" in m else (m, None) for m in mods.split(",")]
+
+
+def run_id(model_id, mods):
+    """Füzyon koşusunun kimliği hangi modalitelerin birleştiğini taşır (A1 ikilileri üçlüyle karışmasın)."""
+    return f"{model_id}-{'+'.join(m for m, _ in mods)}" if mods else model_id
+
+
+def spec(model_id, mods=()):
+    """Model kimliği → (yapıcı, girdi anahtarları, LR grubu, modality dropout açık mı, birleşen modaliteler)."""
     nodrop = model_id.endswith("_nodrop")
     base = model_id.removesuffix("_nodrop").removesuffix("_aug")
     if base.startswith(("img_", "env_", "aud_")):
         mod, arch = base.split("_", 1)
         frozen = arch.endswith("_frozen")
         arch = arch.removesuffix("_frozen")
-        keys = {"img": ["img"], "env": ["env", "env_mask"], "aud": ["aud", "aud_mask"]}[mod]
-        return lambda: M.Unimodal(mod, arch, freeze=frozen), keys, "pretrained" if mod == "img" else "scratch", False
+        return (lambda: M.Unimodal(mod, arch, freeze=frozen), KEYS[mod], "pretrained" if mod == "img" else "scratch",
+                False, [mod])
+    names = [m for m, _ in mods]
+    assert 2 <= len(names) <= 3 and len(set(names)) == len(names), f"füzyon 2 ya da 3 farklı modalite ister: {mods}"
     if base == "fuse_early":
-        return lambda: M.EarlyFusion(95 + 100), ["feat"], "scratch", False
+        return lambda: M.EarlyFusion(names), ["feat"], "scratch", not nodrop, names
     kind = {"fuse_intermediate": "intermediate", "fuse_concat": "concat", "fuse_gated": "gated",
             "fuse_gated_fixed": "gated"}[base]
-    A, B = tuple(a.split(":")), tuple(b.split(":"))
-    keys = sorted({*{"img": ["img"], "env": ["env", "env_mask"], "aud": ["aud", "aud_mask"]}[A[0]],
-                   *{"img": ["img"], "env": ["env", "env_mask"], "aud": ["aud", "aud_mask"]}[B[0]]})
-    return (lambda: M.Fusion(A, B, kind, fixed_gate=base == "fuse_gated_fixed"), keys,
-            "pretrained" if "img" in (A[0], B[0]) else "scratch", not nodrop)
+    keys = sorted({k for m in names for k in KEYS[m]})
+    return (lambda: M.Fusion(mods, kind, fixed_gate=base == "fuse_gated_fixed"), keys,
+            "pretrained" if "img" in names else "scratch", not nodrop, names)
 
 
-def tensors(P, idx, st, keys, chunk=20000):
+def tensors(P, idx, st, keys, names=("img", "env"), chunk=20000):
     """Bir kümenin girdileri → CPU tensörleri (float16 / bool). Kat başına bir kez hazırlanır; GPU'ya batch'le gider."""
     out = {k: [] for k in keys}
     for a in range(0, len(idx), chunk):
@@ -75,7 +89,7 @@ def tensors(P, idx, st, keys, chunk=20000):
         X = D.inputs(P, ix, st) if keys != ["feat"] else None
         if "feat" in keys:
             f = D.features(P, ix, st)
-            out["feat"].append(torch.from_numpy(np.c_[f["img"], f["env"]]))
+            out["feat"].append(torch.from_numpy(np.concatenate([f[m] for m in names], 1)))
             continue
         for k in keys:
             v = X[k]
@@ -107,16 +121,17 @@ def batches(T, order, bs):
 
 @torch.no_grad()
 def predict(model, T, bs, drop=None):
-    """Olasılıklar (+ gated ise örnek başına gate). drop = 'A' | 'B' → o modalite bütün örneklerde yok (R1 testi)."""
+    """Olasılıklar (+ gated ise örnek başına gate [n, N]). drop = modalite sıraları, ör. (0,) ya da (0, 2) → o
+    modaliteler bütün örneklerde yok (R1 dayanıklılık testi)."""
     model.eval()
     P, G, L = [], [], 0.0
     for batch in batches(T, torch.arange(len(T["y"])), bs):
         with torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
-            if isinstance(model, M.Fusion):
+            if isinstance(model, (M.Fusion, M.EarlyFusion)):
                 d = None
                 if drop:
-                    d = torch.zeros(len(batch["y"]), 2, dtype=torch.bool, device=DEV)
-                    d[:, 0 if drop == "A" else 1] = True
+                    d = torch.zeros(len(batch["y"]), len(model.mods), dtype=torch.bool, device=DEV)
+                    d[:, list(drop)] = True
                 out, info = model(batch, drop=d)
             else:
                 out, info = model(batch)
@@ -127,18 +142,19 @@ def predict(model, T, bs, drop=None):
     return torch.cat(P).numpy(), (torch.cat(G).numpy() if G else None), L / len(T["y"])
 
 
-def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
+def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     """overfit=True (doğrulama V2, "ezber testi"): eğitimden 512 sabit örnek, 40 epoch, early stopping yok; aynı 512
     örnekte eğitim doğruluğu ölçülür. Öğrenme yolu (veri → model → kayıp → güncelleme) doğruysa ≥ %95 olmalı.
     Sonuç RESULTS_DIR/verify/ altına yazılır; checkpoint ve tahmin dosyası yazılmaz."""
-    tag = f"{model_id}@hp{hp}"
+    rid = run_id(model_id, mods)
+    tag = f"{rid}@hp{hp}"
     dry = smoke or overfit
     log_f = RES / "runs" / tag / f"fold{fold}.json"
     if log_f.exists() and not dry:
         print(f"atlandı (bitti): {tag} kat {fold}")
         return
     torch.manual_seed(SEED + fold); np.random.seed(SEED + fold)
-    build, keys, group, mdrop = spec(model_id, a, b)
+    build, keys, group, mdrop, names = spec(model_id, mods)
     aug = model_id.endswith("_aug") and "img" in keys
     lr = HP[group][hp]["lr"]
     P = D.load(os.environ.get("PACK_DIR", D.PACK))
@@ -155,7 +171,7 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
     max_ep, ep_samples, patience = (150, len(tr), 10**9) if overfit else ((1 if smoke else MAX_EPOCHS), EPOCH_SAMPLES, PATIENCE)
     st = D.fit_norm(P, tr)
     t0 = time.time()
-    Ttr, Tva, Tte = (tensors(P, ix, st, keys) for ix in (tr, va, te))
+    Ttr, Tva, Tte = (tensors(P, ix, st, keys, names) for ix in (tr, va, te))
     t_data = time.time() - t0
 
     model = build().to(DEV)
@@ -188,11 +204,12 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
             if aug:
                 batch["img"] = augment_img(batch["img"])
             with torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
-                if isinstance(model, M.Fusion):
+                if isinstance(model, (M.Fusion, M.EarlyFusion)):
                     d = None
-                    if mdrop:
-                        r = torch.rand(len(batch["y"]), device=DEV)
-                        d = torch.stack([r < DROP_P, (r >= DROP_P) & (r < 2 * DROP_P)], 1)
+                    if mdrop:   # her modalite %10 olasılıkla düşer; r ∈ [i·p, (i+1)·p) → i. modalite (en fazla biri)
+                        r = torch.rand(len(batch["y"]), 1, device=DEV)
+                        i = torch.arange(len(names), device=DEV)
+                        d = (r >= i * DROP_P) & (r < (i + 1) * DROP_P)
                     out, _ = model(batch, drop=d)
                 else:
                     out, _ = model(batch)
@@ -224,12 +241,11 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
         # Bilgi taşıyan örnek: modelin kullandığı modalitelerden en az biri ölçülmüş. Hiç karesi olmayan (karanlık)
         # pencerelerin girdisi birebir aynıdır (hepsi 0); farklı etiketli aynı girdiyi hiçbir model ezberleyemez.
         # İlk V2 koşusunda görüntü modelleri %82,6'da kaldı = tam bu tavan (512 örneğin 138'i karesiz) → ölçüt buna göre.
-        mods = {m for m in ("img", "env", "aud") if any(k.startswith(m) for k in keys)} or {"img", "env"}
         mt = meta.iloc[tr]
         info = np.zeros(len(tr), bool)
-        for mo in mods:
+        for mo in names:
             info |= (mt[f"{mo}_frac"].to_numpy() > 0) if mo != "env" else True
-        out = {"model_id": model_id, "a": a, "b": b, "hp": hp, "lr": lr, "fold": fold, "n": len(tr), "epochs": max_ep,
+        out = {"model_id": rid, "mods": mods, "hp": hp, "lr": lr, "fold": fold, "n": len(tr), "epochs": max_ep,
                "train_accuracy": float(hit.mean()), "n_informative": int(info.sum()),
                "informative_accuracy": float(hit[info].mean()),
                "first_loss": hist[0]["train_loss"], "last_loss": hist[-1]["train_loss"],
@@ -246,24 +262,27 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
     pv, gv, _ = predict(model, Tva, bs * 2)
     pt, gt, _ = predict(model, Tte, bs * 2)
     t_inf = (time.time() - t2) / (len(va) + len(te)) * 1000
-    E.save_oof(tag, meta, va, pv, fold, sub="val_hp", extra={"gate": gv} if gv is not None else None)
-    E.save_oof(tag, meta, te, pt, fold, sub="oof_hp", extra={"gate": gt} if gt is not None else None)
-    if isinstance(model, M.Fusion):   # R1 robustness: bir modalite testte tamamen yok
-        for dm in "AB":
-            p, g, _ = predict(model, Tte, bs * 2, drop=dm)
-            E.save_oof(f"{tag}~no{dm}", meta, te, p, fold, sub="oof_hp", extra={"gate": g} if g is not None else None)
+    gx = lambda g: None if g is None else {f"gate_{m}": g[:, i] for i, m in enumerate(names)}
+    E.save_oof(tag, meta, va, pv, fold, sub="val_hp", extra=gx(gv))
+    E.save_oof(tag, meta, te, pt, fold, sub="oof_hp", extra=gx(gt))
+    if len(names) > 1:   # R1 dayanıklılık: testte bir (ya da iki) modalite tamamen yok
+        from itertools import combinations
+        for n in range(1, len(names)):
+            for dm in combinations(range(len(names)), n):
+                p, g, _ = predict(model, Tte, bs * 2, drop=dm)
+                E.save_oof(f"{tag}~no-{'-'.join(names[i] for i in dm)}", meta, te, p, fold, sub="oof_hp", extra=gx(g))
     tot, trn = M.n_params(model)
-    enc = [e for e in (getattr(model, "enc", None), getattr(model, "A", None), getattr(model, "B", None)) if e is not None]
+    enc = [model.enc] if hasattr(model, "enc") else list(getattr(model, "encs", []))
     log = {"encoders": [{"modality": e.mod, "arch": type(e.enc).__name__,
                          "pretrained": getattr(e.enc, "pretrained_name", "none (trained from scratch)"),
                          "frozen": not any(p.requires_grad for p in e.parameters()), "embedding_dim": e.dim,
                          "input": {"img": "5×32×32 → 3×3 mosaic 96×96 → 224×224×3", "env": "180 steps × (25 values + 25 masks)",
                                    "aud": "800 steps × (5 values + 5 masks)"}[e.mod],
                          "pooling": "timm default head pooling" if e.mod == "img" else "mean over time/tokens"} for e in enc],
-           "model_id": model_id, "hp": hp, "lr": lr, "fold": fold, "a": a, "b": b, "seed": SEED + fold,
+           "model_id": rid, "mods": mods, "hp": hp, "lr": lr, "fold": fold, "seed": SEED + fold,
            "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": ep_samples,
            "max_epochs": max_ep, "patience": patience, "val_home": D.VAL_HOME[fold], "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
-           "loss": "cross-entropy, class weights from training fold", "modality_dropout": DROP_P if mdrop else 0,
+           "loss": "cross-entropy, class weights from training fold", "modality_dropout": f"p={DROP_P} per modality, at most one dropped" if mdrop else "none",
            "augmentation": "img: per-hub contrast ×U(0.6,1.4), brightness +U(-0.5,0.5) z, hub drop p=0.2" if aug else "none",
            "best_val_macro_f1": best, "history": hist, "train_sec": t_train, "data_prep_sec": t_data,
            "infer_ms_per_sample": t_inf, "device": torch.cuda.get_device_name() if DEV == "cuda" else DEV,
@@ -291,7 +310,8 @@ def select(model_id):
         if f1:
             chosen[k] = max(f1, key=f1.get)
     for sub, src in [("oof", "oof_hp"), ("val", "val_hp")]:
-        for suffix in ["", "~noA", "~noB"]:
+        suffixes = {f.name.split("@hp", 1)[1][1:].removesuffix(".csv") for f in (RES / src).glob(f"{model_id}@hp*.csv")}
+        for suffix in sorted(suffixes):
             parts = []
             for k, hp in chosen.items():
                 f = RES / src / f"{model_id}@hp{hp}{suffix}.csv"
@@ -311,7 +331,7 @@ if __name__ == "__main__":
     ap.add_argument("model", nargs="?")
     ap.add_argument("--fold", type=int, default=0)
     ap.add_argument("--hp", type=int, default=0)
-    ap.add_argument("--a"); ap.add_argument("--b")
+    ap.add_argument("--mods", help="füzyon: img:vit_small,env:tcn,aud:patchtst  (early: img,env,aud)")
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--overfit", action="store_true")
     r = ap.parse_args()
@@ -327,7 +347,7 @@ if __name__ == "__main__":
     elif r.cmd == "all-folds":
         for k in range(D.N_FOLDS):
             for hp in range(2):
-                run(r.model, k, hp, r.a, r.b)
-        select(r.model)
+                run(r.model, k, hp, parse_mods(r.mods))
+        select(run_id(r.model, parse_mods(r.mods)))
     else:
-        run(r.cmd, r.fold, r.hp, r.a, r.b, smoke=r.smoke, overfit=r.overfit)
+        run(r.cmd, r.fold, r.hp, parse_mods(r.mods), smoke=r.smoke, overfit=r.overfit)
