@@ -40,7 +40,7 @@ def fit_lr(Xtr, ytr, Xva, yva):
     """C'yi doğrulamada seç. Dönen: seçilen model, her C'nin doğrulama Macro-F1'i."""
     best, log = None, {}
     for C in CS:
-        m = make_pipeline(StandardScaler(), LogisticRegression(C=C, max_iter=300, class_weight="balanced",
+        m = make_pipeline(StandardScaler(), LogisticRegression(C=C, max_iter=2000, class_weight="balanced",
                                                                random_state=SEED))
         m.fit(Xtr, ytr)
         log[C] = f1_score(yva, m.predict(Xva), average="macro")

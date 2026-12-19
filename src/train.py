@@ -200,13 +200,26 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
 
     if overfit:   # son epoch modeli (en iyi değil): ezberin ulaştığı nokta
         pv, _, _ = predict(model, Ttr, bs * 2)
-        acc = E.metrics(Ttr["y"].numpy(), pv)["accuracy"]
+        y = Ttr["y"].numpy()
+        hit = pv.argmax(1) == y
+        # Bilgi taşıyan örnek: modelin kullandığı modalitelerden en az biri ölçülmüş. Hiç karesi olmayan (karanlık)
+        # pencerelerin girdisi birebir aynıdır (hepsi 0); farklı etiketli aynı girdiyi hiçbir model ezberleyemez.
+        # İlk V2 koşusunda görüntü modelleri %82,6'da kaldı = tam bu tavan (512 örneğin 138'i karesiz) → ölçüt buna göre.
+        mods = {m for m in ("img", "env", "aud") if any(k.startswith(m) for k in keys)} or {"img", "env"}
+        mt = meta.iloc[tr]
+        info = np.zeros(len(tr), bool)
+        for mo in mods:
+            info |= (mt[f"{mo}_frac"].to_numpy() > 0) if mo != "env" else True
         out = {"model_id": model_id, "a": a, "b": b, "hp": hp, "lr": lr, "fold": fold, "n": len(tr), "epochs": max_ep,
-               "train_accuracy": acc, "first_loss": hist[0]["train_loss"], "last_loss": hist[-1]["train_loss"],
-               "passed": acc >= 0.95, "train_sec": t_train, "device": torch.cuda.get_device_name() if DEV == "cuda" else DEV}
+               "train_accuracy": float(hit.mean()), "n_informative": int(info.sum()),
+               "informative_accuracy": float(hit[info].mean()),
+               "first_loss": hist[0]["train_loss"], "last_loss": hist[-1]["train_loss"],
+               "passed": bool(hit[info].mean() >= 0.95), "train_sec": t_train,
+               "device": torch.cuda.get_device_name() if DEV == "cuda" else DEV}
+        acc = out["informative_accuracy"]
         (RES / "verify").mkdir(parents=True, exist_ok=True)
         (RES / "verify" / f"overfit_{tag}.json").write_text(json.dumps(out, indent=1))
-        print(f"ezber: {tag}  eğitim doğruluğu {acc:.3f}  kayıp {out['first_loss']:.3f} → {out['last_loss']:.3f}  "
+        print(f"ezber: {tag}  bilgili örneklerde doğruluk {acc:.3f} ({out['n_informative']}/{len(tr)}), tümü {out['train_accuracy']:.3f}  kayıp {out['first_loss']:.3f} → {out['last_loss']:.3f}  "
               f"{'GEÇTİ' if out['passed'] else 'KALDI'}")
         return out
     model.load_state_dict(best_state)
