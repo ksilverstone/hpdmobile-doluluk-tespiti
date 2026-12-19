@@ -67,7 +67,10 @@ class ImageEncoder(nn.Module):
 
 class TCN(nn.Module):
     """Temporal Convolutional Network: genişleyen (dilated) nedensel 1B evrişimler. Transformer dışı DL modeli.
-    Her seviyede alıcı alan 2 katına çıkar → 6 seviye × çekirdek 3 ile ~127 adım (≈ 21 dk) görür."""
+    Her seviyede alıcı alan 2 katına çıkar: çekirdek 3 ile alıcı alan = 2^(seviye+1) − 1 adım.
+    Seviye sayısı pencerenin tamamını görecek kadar seçilir (ts_encoder): ortam 180 adım → 7 seviye (255),
+    ses 800 adım → 9 seviye (1023). İlk sürümde sabit 6 seviye (127 adım) vardı; ses TCN ezber testinde 10 sn'nin
+    yalnız ~1,6 sn'sini birlikte görebildiği için kaldı (G-19)."""
 
     def __init__(self, c_in, d=64, levels=6, k=3, drop=0.1):
         super().__init__()
@@ -126,7 +129,8 @@ class TST(nn.Module):
 
 def ts_encoder(name, c_in, L):
     pool = 4 if L > 400 else 1
-    return {"tcn": lambda: TCN(c_in),
+    levels = math.ceil(math.log2((L + 1) / 2))   # alıcı alan 2^(levels+1) − 1 ≥ L
+    return {"tcn": lambda: TCN(c_in, levels=levels),
             "patchtst": lambda: PatchTST(c_in, L, patch=12 if L < 400 else 40),
             "tst": lambda: TST(c_in, L, pool=pool)}[name]()
 
