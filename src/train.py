@@ -49,7 +49,7 @@ DROP_P = 0.1             # modality dropout: her örnekte A'yı %10, B'yi %10 ol
 def spec(model_id, a=None, b=None):
     """Model kimliği → (yapıcı, kullanılan girdi anahtarları, LR grubu, modality dropout açık mı)."""
     nodrop = model_id.endswith("_nodrop")
-    base = model_id.removesuffix("_nodrop")
+    base = model_id.removesuffix("_nodrop").removesuffix("_aug")
     if base.startswith(("img_", "env_", "aud_")):
         mod, arch = base.split("_", 1)
         frozen = arch.endswith("_frozen")
@@ -83,6 +83,19 @@ def tensors(P, idx, st, keys, chunk=20000):
     T = {k: torch.cat(v) for k, v in out.items()}
     T["y"] = torch.from_numpy(P["meta"]["y"].to_numpy()[idx]).long()
     return T
+
+
+def augment_img(x, p_drop=0.2):
+    """Görüntü veri çeşitlendirmesi (yalnız eğitimde, G-25). x: [B, 5, 32, 32] z-ölçekli kare, eksik kare = 0.
+    Her hub karesine ayrı ayrı: kontrast ×[0,6; 1,4], parlaklık ±0,5 (z biriminde), %20 olasılıkla kareyi gizle.
+    Neden: görüntü modelleri eğitim evlerinin ışık/oda düzenini ezberliyor (V3, G-22); ışığı oynatmak ve bazen bir
+    kamerayı saklamak, modeli tek bir kameranın parlaklığına yaslanmaktan uzaklaştırır. Eksik kare 0 kalır."""
+    B, H = x.shape[:2]
+    present = x.flatten(2).abs().amax(2) > 0
+    keep = torch.rand(B, H, device=x.device) >= p_drop
+    c = 0.6 + 0.8 * torch.rand(B, H, 1, 1, device=x.device)
+    b = torch.rand(B, H, 1, 1, device=x.device) - 0.5
+    return (x * c + b) * (present & keep)[..., None, None]
 
 
 def batches(T, order, bs):
@@ -126,6 +139,7 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
         return
     torch.manual_seed(SEED + fold); np.random.seed(SEED + fold)
     build, keys, group, mdrop = spec(model_id, a, b)
+    aug = model_id.endswith("_aug") and "img" in keys
     lr = HP[group][hp]["lr"]
     P = D.load(os.environ.get("PACK_DIR", D.PACK))
     meta = P["meta"]
@@ -171,6 +185,8 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
         order = torch.randperm(len(tr), generator=g)[:ep_samples]
         tl, n = 0.0, 0
         for batch in batches(Ttr, order, bs):
+            if aug:
+                batch["img"] = augment_img(batch["img"])
             with torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
                 if isinstance(model, M.Fusion):
                     d = None
@@ -248,6 +264,7 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
            "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": ep_samples,
            "max_epochs": max_ep, "patience": patience, "val_home": D.VAL_HOME[fold], "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
            "loss": "cross-entropy, class weights from training fold", "modality_dropout": DROP_P if mdrop else 0,
+           "augmentation": "img: per-hub contrast ×U(0.6,1.4), brightness +U(-0.5,0.5) z, hub drop p=0.2" if aug else "none",
            "best_val_macro_f1": best, "history": hist, "train_sec": t_train, "data_prep_sec": t_data,
            "infer_ms_per_sample": t_inf, "device": torch.cuda.get_device_name() if DEV == "cuda" else DEV,
            "n_train": len(tr), "n_val": len(va), "n_test": len(te), "torch": torch.__version__}
@@ -298,7 +315,14 @@ if __name__ == "__main__":
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--overfit", action="store_true")
     r = ap.parse_args()
-    if r.cmd == "select":
+    if r.cmd == "aug-check":   # augment_img öz-denetimi: şekil korunur, eksik kare 0 kalır, değerler değişir
+        x = torch.randn(64, 5, 32, 32); x[:, 2] = 0
+        y = augment_img(x)
+        assert y.shape == x.shape and (y[:, 2] == 0).all() and not torch.equal(x, y)
+        dropped = (y.flatten(2).abs().amax(2) == 0)[:, [0, 1, 3, 4]].float().mean().item()
+        assert 0.1 < dropped < 0.3, dropped
+        print(f"aug-check ok (gizlenen kare oranı {dropped:.2f})")
+    elif r.cmd == "select":
         select(r.model)
     elif r.cmd == "all-folds":
         for k in range(D.N_FOLDS):
