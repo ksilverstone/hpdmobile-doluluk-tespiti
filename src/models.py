@@ -48,6 +48,7 @@ class ImageEncoder(nn.Module):
         super().__init__()
         import timm
         self.net = timm.create_model(self.NAMES[name], pretrained=pretrained, num_classes=0)
+        self.pretrained_name = f"timm:{self.NAMES[name]}" if pretrained else "none"
         self.dim = self.net.num_features
         if freeze:  # A4 ablasyonu: dondurulmuş kodlayıcı, yalnız başlık eğitilir
             for p in self.net.parameters():

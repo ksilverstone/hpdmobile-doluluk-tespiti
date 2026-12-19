@@ -29,12 +29,15 @@ Veri sorunları ayrıca `docs/VERI_SORUNLARI.md`'de. Sonuç dosyaları her proto
 | G-09 | 2026-12-19 | Mac'te yerel eğitim denemeleri durduruldu | Görüntülü füzyon Mac'in GPU belleğini aştı (MPS 8,96 GB / 9,07 GB sınır), takas 3,5 GB; makine aşırı yavaşladı, uygulama kapandı | Kural: Mac'te model eğitimi/çıkarımı yok. Mac yalnız kod, git, küçük kontroller. Bütün hesap Colab'da |
 | G-10 | 2026-12-19 | Colab GPU seçimi: L4 | T4 bfloat16 karışık hassasiyeti desteklemiyor (kodumuz bf16); A100 ~3 kat kota harcıyor, küçük modellerimizde hız kazancı bunu karşılamıyor | L4 (24 GB) + iki paralel kuyruk; GPU kullanımı %100 ölçüldü |
 | G-11 | 2026-12-19 | Ezber ve görsel kontrol yapılmadan tam koşu başlatılmıştı → durduruldu | Sahip uyarısı: doğruluk kanıtlanmadan hesap harcanmamalı | Tam koşudan önce doğrulama aşaması (V1–V4, aşağıda) |
+| G-12 | 2026-12-19 | Bütün ana deneyler aynı GPU türünde: L4 | Sahip sordu: A100 doğruluğu artırır mı? Hayır — aynı kod/ayar/seed ile kart türü yalnız hızı değiştirir (bf16 yuvarlama farkı seed farkından küçük). Aynı kart = karşılaştırılabilir koşul (R§3.2); A100 ~3 kat kota, bizim modellerde ~2 kat hız | sahip onayı: L4. Artan kota → daha geniş HP araması / seed tekrarı |
+| G-13 | 2026-12-19 | V1 geçti: paket ↔ ham dosya birebir | 6 evin örnek saatinde 360 pencere: 360/360 etiket, 1.533/1.533 kare (piksel eşit), 1.378/1.378 ses (log1p, float16 toleransı) | `src/verify.py`; şekil `reports/figures/final/v1_samples.png`. Gözlem: H5 1. hub ortamı yok (bilinen, %21,9), gaz sensörleri tabanda düz (bilinen), karanlık pencerede mozaik tamamen siyah |
+| G-14 | 2026-12-19 | Run kaydına eklenenler: kodlayıcı ön eğitim kaynağı, dondurulmuş mu, gömme boyutu, girdi biçimi, pooling, doğrulama evi | R§3.2 listesindeki eksikler | `src/train.py` log alanı `encoders` |
 
 ## Tam koşudan önce doğrulama aşaması (açık)
 
 | No | Kontrol | Geçme ölçütü | Durum |
 |---|---|---|---|
-| V1 | 6 örnek pencere: mozaik görüntü + 30 dk ortam eğrisi + ses + etiket, ham örneklerle (data/samples) karşılaştırma | aynı zaman, aynı sahne, etiketle tutarlı | açık |
+| V1 | 6 örnek pencere: mozaik görüntü + 30 dk ortam eğrisi + ses + etiket, ham örneklerle (data/samples) karşılaştırma | aynı zaman, aynı sahne, etiketle tutarlı | **geçti** (G-13) |
 | V2 | Ezber testi: 9 model × 512 örnek | eğitim doğruluğu ≥ %95 (öğrenme yolu çalışıyor) | açık |
 | V3 | Süre/kota ölçümü: her aileden bir kat tam koşu | gerçek dakika ve CU → bütçe tablosu | açık |
 | V4 | Ayar tablosu sahibe sunulur: doğrulama evi, LR'ler, epoch bütçesi, sabır | sahip onayı | açık |

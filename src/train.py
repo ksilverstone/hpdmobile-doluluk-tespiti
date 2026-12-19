@@ -114,10 +114,14 @@ def predict(model, T, bs, drop=None):
     return torch.cat(P).numpy(), (torch.cat(G).numpy() if G else None), L / len(T["y"])
 
 
-def run(model_id, fold, hp, a=None, b=None, smoke=False):
+def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
+    """overfit=True (doğrulama V2, "ezber testi"): eğitimden 512 sabit örnek, 40 epoch, early stopping yok; aynı 512
+    örnekte eğitim doğruluğu ölçülür. Öğrenme yolu (veri → model → kayıp → güncelleme) doğruysa ≥ %95 olmalı.
+    Sonuç RESULTS_DIR/verify/ altına yazılır; checkpoint ve tahmin dosyası yazılmaz."""
     tag = f"{model_id}@hp{hp}"
+    dry = smoke or overfit
     log_f = RES / "runs" / tag / f"fold{fold}.json"
-    if log_f.exists() and not smoke:
+    if log_f.exists() and not dry:
         print(f"atlandı (bitti): {tag} kat {fold}")
         return
     torch.manual_seed(SEED + fold); np.random.seed(SEED + fold)
@@ -128,6 +132,10 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False):
     tr, va, te = D.split(meta, fold)
     if smoke:  # Mac'te kod yolu denemesi: küçük alt küme
         tr, va, te = tr[::200], va[::200], te[::200]
+    if overfit:
+        tr = np.sort(np.random.default_rng(SEED).choice(tr, 512, replace=False))
+        va, te = tr, tr[:64]
+    max_ep, ep_samples, patience = (40, len(tr), 10**9) if overfit else ((1 if smoke else MAX_EPOCHS), EPOCH_SAMPLES, PATIENCE)
     st = D.fit_norm(P, tr)
     t0 = time.time()
     Ttr, Tva, Tte = (tensors(P, ix, st, keys) for ix in (tr, va, te))
@@ -136,7 +144,7 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False):
     model = build().to(DEV)
     bs = 128 if "img" in keys else 256
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=0.05)
-    steps = MAX_EPOCHS * min(EPOCH_SAMPLES, len(tr)) // bs + 1
+    steps = max_ep * ((min(ep_samples, len(tr)) + bs - 1) // bs) + 1
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
     w = torch.tensor(len(tr) / (3 * np.bincount(meta["y"].to_numpy()[tr], minlength=3).clip(1)), dtype=torch.float32,
                      device=DEV)   # sınıf ağırlığı yalnız eğitim katından (R§5)
@@ -144,20 +152,20 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False):
     ck = CKPT / tag / f"fold{fold}.pt"
     ck.parent.mkdir(parents=True, exist_ok=True)
     hist, best, best_state, start, bad = [], -1.0, None, 0, 0
-    if ck.exists() and not smoke:   # yarım kalan koşuyu sürdür
+    if ck.exists() and not dry:   # yarım kalan koşuyu sürdür
         c = torch.load(ck, map_location=DEV, weights_only=False)
         model.load_state_dict(c["model"]); opt.load_state_dict(c["opt"]); sched.load_state_dict(c["sched"])
         hist, best, best_state, start, bad = c["hist"], c["best"], c["best_state"], c["epoch"] + 1, c["bad"]
         print(f"sürdürülüyor: {tag} kat {fold}, epoch {start}")
 
     t_train = 0.0
-    for ep in range(start, MAX_EPOCHS if not smoke else 1):
-        if bad >= PATIENCE:
+    for ep in range(start, max_ep):
+        if bad >= patience:
             break
         t1 = time.time()
         model.train()
         g = torch.Generator().manual_seed(SEED * 100 + fold * 10 + ep)
-        order = torch.randperm(len(tr), generator=g)[:EPOCH_SAMPLES]
+        order = torch.randperm(len(tr), generator=g)[:ep_samples]
         tl, n = 0.0, 0
         for batch in batches(Ttr, order, bs):
             with torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
@@ -186,10 +194,21 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False):
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         else:
             bad += 1
-        if not smoke:
+        if not dry:
             torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "hist": hist,
                         "best": best, "best_state": best_state, "epoch": ep, "bad": bad}, ck)
 
+    if overfit:   # son epoch modeli (en iyi değil): ezberin ulaştığı nokta
+        pv, _, _ = predict(model, Ttr, bs * 2)
+        acc = E.metrics(Ttr["y"].numpy(), pv)["accuracy"]
+        out = {"model_id": model_id, "a": a, "b": b, "hp": hp, "lr": lr, "fold": fold, "n": len(tr), "epochs": max_ep,
+               "train_accuracy": acc, "first_loss": hist[0]["train_loss"], "last_loss": hist[-1]["train_loss"],
+               "passed": acc >= 0.95, "train_sec": t_train, "device": torch.cuda.get_device_name() if DEV == "cuda" else DEV}
+        (RES / "verify").mkdir(parents=True, exist_ok=True)
+        (RES / "verify" / f"overfit_{tag}.json").write_text(json.dumps(out, indent=1))
+        print(f"ezber: {tag}  eğitim doğruluğu {acc:.3f}  kayıp {out['first_loss']:.3f} → {out['last_loss']:.3f}  "
+              f"{'GEÇTİ' if out['passed'] else 'KALDI'}")
+        return out
     model.load_state_dict(best_state)
     t2 = time.time()
     pv, gv, _ = predict(model, Tva, bs * 2)
@@ -202,14 +221,21 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False):
             p, g, _ = predict(model, Tte, bs * 2, drop=dm)
             E.save_oof(f"{tag}~no{dm}", meta, te, p, fold, sub="oof_hp", extra={"gate": g} if g is not None else None)
     tot, trn = M.n_params(model)
-    log = {"model_id": model_id, "hp": hp, "lr": lr, "fold": fold, "a": a, "b": b, "seed": SEED + fold,
-           "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": EPOCH_SAMPLES,
-           "max_epochs": MAX_EPOCHS, "patience": PATIENCE, "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
+    enc = [e for e in (getattr(model, "enc", None), getattr(model, "A", None), getattr(model, "B", None)) if e is not None]
+    log = {"encoders": [{"modality": e.mod, "arch": type(e.enc).__name__,
+                         "pretrained": getattr(e.enc, "pretrained_name", "none (trained from scratch)"),
+                         "frozen": not any(p.requires_grad for p in e.parameters()), "embedding_dim": e.dim,
+                         "input": {"img": "5×32×32 → 3×3 mosaic 96×96 → 224×224×3", "env": "180 steps × (25 values + 25 masks)",
+                                   "aud": "800 steps × (5 values + 5 masks)"}[e.mod],
+                         "pooling": "timm default head pooling" if e.mod == "img" else "mean over time/tokens"} for e in enc],
+           "model_id": model_id, "hp": hp, "lr": lr, "fold": fold, "a": a, "b": b, "seed": SEED + fold,
+           "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": ep_samples,
+           "max_epochs": max_ep, "patience": patience, "val_home": D.VAL_HOME[fold], "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
            "loss": "cross-entropy, class weights from training fold", "modality_dropout": DROP_P if mdrop else 0,
            "best_val_macro_f1": best, "history": hist, "train_sec": t_train, "data_prep_sec": t_data,
            "infer_ms_per_sample": t_inf, "device": torch.cuda.get_device_name() if DEV == "cuda" else DEV,
            "n_train": len(tr), "n_val": len(va), "n_test": len(te), "torch": torch.__version__}
-    if not smoke:
+    if not dry:
         log_f.parent.mkdir(parents=True, exist_ok=True)
         log_f.write_text(json.dumps(log, indent=1))
         torch.save(best_state, ck.with_name(f"fold{fold}_best.pt"))
@@ -254,6 +280,7 @@ if __name__ == "__main__":
     ap.add_argument("--hp", type=int, default=0)
     ap.add_argument("--a"); ap.add_argument("--b")
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--overfit", action="store_true")
     r = ap.parse_args()
     if r.cmd == "select":
         select(r.model)
@@ -263,4 +290,4 @@ if __name__ == "__main__":
                 run(r.model, k, hp, r.a, r.b)
         select(r.model)
     else:
-        run(r.cmd, r.fold, r.hp, r.a, r.b, smoke=r.smoke)
+        run(r.cmd, r.fold, r.hp, r.a, r.b, smoke=r.smoke, overfit=r.overfit)
