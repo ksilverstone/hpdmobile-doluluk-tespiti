@@ -135,14 +135,17 @@ def run(model_id, fold, hp, a=None, b=None, smoke=False, overfit=False):
     if overfit:
         tr = np.sort(np.random.default_rng(SEED).choice(tr, 512, replace=False))
         va, te = tr, tr[:64]
-    max_ep, ep_samples, patience = (40, len(tr), 10**9) if overfit else ((1 if smoke else MAX_EPOCHS), EPOCH_SAMPLES, PATIENCE)
+    # Ezber testinde her model aynı optimizasyon bütçesini alır: batch 64 × 150 epoch = 1.200 adım. İlk denemede
+    # (batch 256/128, 40 epoch = 80–160 adım) sıfırdan eğitilen zaman serisi modelleri %60–81'de kaldı; bu adım sayısı
+    # ön eğitimsiz bir ağın 512 örneği ezberlemesi için yetersizdi (G-17).
+    max_ep, ep_samples, patience = (150, len(tr), 10**9) if overfit else ((1 if smoke else MAX_EPOCHS), EPOCH_SAMPLES, PATIENCE)
     st = D.fit_norm(P, tr)
     t0 = time.time()
     Ttr, Tva, Tte = (tensors(P, ix, st, keys) for ix in (tr, va, te))
     t_data = time.time() - t0
 
     model = build().to(DEV)
-    bs = 128 if "img" in keys else 256
+    bs = 64 if overfit else (128 if "img" in keys else 256)
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=0.05)
     steps = max_ep * ((min(ep_samples, len(tr)) + bs - 1) // bs) + 1
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
