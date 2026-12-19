@@ -19,3 +19,10 @@ docs/arastirma/INDEX.md
 # final hazırlık (yalnız yerelde)
 docs/Derin_Ogrenme_Lisans_Final_Rehberi_Genisletilmis.pdf
 docs/FINAL_YOL_HARITASI.md
+
+# final deney çıktıları: büyük tahmin dosyaları ve checkpoint Drive'da (R§12.1), özetler git'te
+results/oof/
+results/oof_hp/
+results/val/
+results/val_hp/
+checkpoints/

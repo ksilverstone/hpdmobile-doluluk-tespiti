@@ -1,0 +1,257 @@
+"""Final modelleri: 3 görüntü kodlayıcısı, 3 zaman serisi kodlayıcısı, 4 füzyon (+ ablasyon varyantları).
+
+Her kodlayıcı (encoder) aynı arayüzü verir:  forward(x) → (emb [B, D], tokens [B, T, Dt])
+    emb    : tek vektör özet (pooling sonrası) — tek modalite başlığı, concat ve gated füzyon bunu kullanır
+    tokens : çoklu parça temsili (patch/zaman dilimi) — cross-attention füzyonu bunu kullanır (yönerge R§4.1)
+
+Kodlayıcılar (yönerge R§3 tablosu):
+    Görüntü (A): resnet50 (CNN), vit_small (Transformer 1), swin_tiny (Transformer 2) — timm, ImageNet ön eğitimli.
+        Girdi: 5 hub karesi 3×3 mozaikte (96×96, boş yuva 0) → 224 px, gri → 3 kanal. Mozaik sayesinde üç model de
+        tek bir görüntü görür ve aynı girdiyle adil karşılaştırılır.
+    Zaman serisi (B ortam, C ses): tcn (Transformer dışı), patchtst (Transformer 1), tst (Transformer 2).
+        Girdi: [B, L, C] değer + aynı boyutta maske kanalları (model eksik ölçümü 0'dan ayırt eder).
+
+Füzyonlar (R§4):
+    early        düşük seviye elle özellikler (data.features) birleştirilir → ortak MLP
+    intermediate iki kodlayıcının token'ları iki yönlü cross-attention ile etkileşir → ortak başlık
+    concat       (A2 ablasyonu) cross-attention yerine son vektörleri yan yana koy
+    gated        g = sigmoid(W[hA; hB] + b), z = g⊙hA + (1−g)⊙hB  (fixed_gate=True → g = 0,5: A3 ablasyonu)
+    late         eğitim yok: p = α·pA + (1−α)·pB, α doğrulamada seçilir (src/late.py)
+"""
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+N_CLASSES = 3
+
+
+# ---------------------------------------------------------------- görüntü
+
+def mosaic(img, size=224):
+    """[B, 5, 32, 32] → [B, 3, size, size]. 3×3 ızgara: yuva k → satır k//3, sütun k%3; son 4 hücre boş."""
+    B = img.shape[0]
+    grid = img.new_zeros(B, 9, 32, 32)
+    grid[:, :5] = img
+    grid = grid.view(B, 3, 3, 32, 32).permute(0, 1, 3, 2, 4).reshape(B, 1, 96, 96)
+    grid = F.interpolate(grid, size=(size, size), mode="bilinear", align_corners=False)
+    return grid.expand(-1, 3, -1, -1)
+
+
+class ImageEncoder(nn.Module):
+    NAMES = {"resnet50": "resnet50.a1_in1k",
+             "vit_small": "vit_small_patch16_224.augreg_in21k_ft_in1k",
+             "swin_tiny": "swin_tiny_patch4_window7_224.ms_in1k"}
+
+    def __init__(self, name, pretrained=True, freeze=False):
+        super().__init__()
+        import timm
+        self.net = timm.create_model(self.NAMES[name], pretrained=pretrained, num_classes=0)
+        self.dim = self.net.num_features
+        if freeze:  # A4 ablasyonu: dondurulmuş kodlayıcı, yalnız başlık eğitilir
+            for p in self.net.parameters():
+                p.requires_grad = False
+
+    def forward(self, img, mask=None):
+        f = self.net.forward_features(mosaic(img))           # CNN: [B,C,H,W]; ViT: [B,T,C]; Swin: [B,H,W,C]
+        if f.dim() == 4 and f.shape[1] == self.dim:            # CNN
+            tokens = f.flatten(2).transpose(1, 2)
+        else:
+            tokens = f.flatten(1, -2)
+        return self.net.forward_head(f, pre_logits=True), tokens
+
+
+# ---------------------------------------------------------------- zaman serisi
+
+class TCN(nn.Module):
+    """Temporal Convolutional Network: genişleyen (dilated) nedensel 1B evrişimler. Transformer dışı DL modeli.
+    Her seviyede alıcı alan 2 katına çıkar → 6 seviye × çekirdek 3 ile ~127 adım (≈ 21 dk) görür."""
+
+    def __init__(self, c_in, d=64, levels=6, k=3, drop=0.1):
+        super().__init__()
+        layers, c = [], c_in
+        for i in range(levels):
+            layers += [nn.ConstantPad1d(((k - 1) * 2 ** i, 0), 0), nn.Conv1d(c, d, k, dilation=2 ** i),
+                       nn.BatchNorm1d(d), nn.GELU(), nn.Dropout(drop)]
+            c = d
+        self.net, self.dim = nn.Sequential(*layers), d
+
+    def forward(self, x):                      # x [B, L, C]
+        h = self.net(x.transpose(1, 2)).transpose(1, 2)   # [B, L, d]
+        return h.mean(1), h
+
+
+class PatchTST(nn.Module):
+    """PatchTST (Nie et al., 2023): seri P uzunluklu parçalara bölünür, her parça bir token. Kanal bağımsız:
+    her kanal aynı Transformer'dan ayrı geçer; sonunda kanallar birleştirilir."""
+
+    def __init__(self, c_in, L, patch=12, d=128, depth=3, heads=4, drop=0.1):
+        super().__init__()
+        self.patch, self.n = patch, L // patch
+        self.proj = nn.Linear(patch, d)
+        self.pos = nn.Parameter(torch.zeros(1, self.n, d))
+        enc = nn.TransformerEncoderLayer(d, heads, 4 * d, drop, batch_first=True, norm_first=True)
+        self.enc = nn.TransformerEncoder(enc, depth, enable_nested_tensor=False)
+        self.mix = nn.Linear(c_in * d, d)
+        self.dim = d
+
+    def forward(self, x):                      # x [B, L, C]
+        B, L, C = x.shape
+        p = x[:, -self.n * self.patch:].transpose(1, 2).reshape(B * C, self.n, self.patch)
+        h = self.enc(self.proj(p) + self.pos).view(B, C, self.n, -1)        # [B, C, N, d]
+        emb = self.mix(h.mean(2).flatten(1))
+        return emb, h.mean(1)                  # token = zaman parçası (kanallar ortalanmış) [B, N, d]
+
+
+class TST(nn.Module):
+    """Time Series Transformer (Zerveas et al., 2021): her zaman adımı (bütün kanallarıyla) bir token.
+    Uzun seride (ses, 800 adım) önce 4'lü ortalama havuzlama: 200 token (dikkat maliyeti L² ile büyür)."""
+
+    def __init__(self, c_in, L, d=128, depth=3, heads=4, drop=0.1, pool=1):
+        super().__init__()
+        self.pool = pool
+        self.proj = nn.Linear(c_in, d)
+        self.pos = nn.Parameter(torch.zeros(1, L // pool, d))
+        enc = nn.TransformerEncoderLayer(d, heads, 4 * d, drop, batch_first=True, norm_first=True)
+        self.enc, self.dim = nn.TransformerEncoder(enc, depth, enable_nested_tensor=False), d
+
+    def forward(self, x):
+        if self.pool > 1:
+            x = F.avg_pool1d(x.transpose(1, 2), self.pool).transpose(1, 2)
+        h = self.enc(self.proj(x) + self.pos)
+        return h.mean(1), h
+
+
+def ts_encoder(name, c_in, L):
+    pool = 4 if L > 400 else 1
+    return {"tcn": lambda: TCN(c_in),
+            "patchtst": lambda: PatchTST(c_in, L, patch=12 if L < 400 else 40),
+            "tst": lambda: TST(c_in, L, pool=pool)}[name]()
+
+
+# ---------------------------------------------------------------- girdi hazırlığı
+
+def ts_input(batch, mod):
+    """Zaman serisi kodlayıcısının girdisi: değer ⊕ maske.  env [B,180,25]+[B,180,25] → [B,180,50];
+    ses [B,5,800] → [B,800,5] (+ hub maskesi her adıma yayılır) → [B,800,10]."""
+    if mod == "env":
+        return torch.cat([batch["env"], batch["env_mask"].float()], -1)
+    a = batch["aud"].transpose(1, 2)
+    m = batch["aud_mask"].float()[:, None, :].expand_as(a)
+    return torch.cat([a, m], -1)
+
+
+TS_SHAPE = {"env": (180, 50), "aud": (800, 10)}
+
+
+class Encoder(nn.Module):
+    """Modalite + mimari adından kodlayıcı: ('img','vit_small'), ('env','tcn'), ('aud','tst') …"""
+
+    def __init__(self, mod, arch, freeze=False):
+        super().__init__()
+        self.mod = mod
+        if mod == "img":
+            self.enc = ImageEncoder(arch, freeze=freeze)
+        else:
+            L, C = TS_SHAPE[mod]
+            self.enc = ts_encoder(arch, C, L)
+        self.dim = self.enc.dim
+
+    def forward(self, batch):
+        if self.mod == "img":
+            return self.enc(batch["img"])
+        return self.enc(ts_input(batch, self.mod))
+
+
+# ---------------------------------------------------------------- modeller
+
+class Unimodal(nn.Module):
+    def __init__(self, mod, arch, freeze=False):
+        super().__init__()
+        self.enc = Encoder(mod, arch, freeze)
+        self.head = nn.Sequential(nn.Dropout(0.2), nn.Linear(self.enc.dim, N_CLASSES))
+
+    def forward(self, batch):
+        return self.head(self.enc(batch)[0]), {}
+
+
+class EarlyFusion(nn.Module):
+    """Düşük seviye özellikler (görüntü 95 + ortam 100) birleştirilip tek ortak ağa girer (R§4 early)."""
+
+    def __init__(self, d_in, d=256):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(d_in, d), nn.GELU(), nn.Dropout(0.2), nn.Linear(d, d), nn.GELU(),
+                                 nn.Dropout(0.2), nn.Linear(d, N_CLASSES))
+
+    def forward(self, batch):
+        return self.net(batch["feat"]), {}
+
+
+class Fusion(nn.Module):
+    """İki kodlayıcı + birleşim. kind ∈ intermediate | concat | gated ; fixed_gate → g = 0,5 (A3)."""
+
+    def __init__(self, a, b, kind, d=256, heads=4, fixed_gate=False, freeze_a=False):
+        super().__init__()
+        self.A, self.B = Encoder(*a, freeze=freeze_a), Encoder(*b)
+        self.kind, self.fixed_gate = kind, fixed_gate
+        self.pa, self.pb = nn.Linear(self.A.dim, d), nn.Linear(self.B.dim, d)
+        if kind == "intermediate":
+            self.a2b = nn.MultiheadAttention(d, heads, batch_first=True, dropout=0.1)
+            self.b2a = nn.MultiheadAttention(d, heads, batch_first=True, dropout=0.1)
+            self.na, self.nb = nn.LayerNorm(d), nn.LayerNorm(d)
+            d_out = 2 * d
+        elif kind == "concat":
+            d_out = 2 * d
+        else:
+            self.gate = nn.Linear(2 * d, d)
+            d_out = d
+        self.head = nn.Sequential(nn.Dropout(0.2), nn.Linear(d_out, N_CLASSES))
+
+    def forward(self, batch, drop=None):
+        """drop: [B, 2] bool — eğitimde modality dropout ya da robustness testinde düşürülen modalite (True = yok)."""
+        ea, ta = self.A(batch)
+        eb, tb = self.B(batch)
+        ha, hb = self.pa(ea), self.pb(eb)
+        if drop is not None:
+            keep = (~drop).float()
+            ha, hb = ha * keep[:, :1], hb * keep[:, 1:]
+        info = {}
+        if self.kind == "intermediate":
+            qa, qb = self.pa(ta), self.pb(tb)
+            if drop is not None:
+                qa, qb = qa * keep[:, :1, None], qb * keep[:, 1:, None]
+            za = self.na(qa + self.a2b(qa, qb, qb, need_weights=False)[0]).mean(1)   # A, B'ye bakar
+            zb = self.nb(qb + self.b2a(qb, qa, qa, need_weights=False)[0]).mean(1)   # B, A'ya bakar
+            z = torch.cat([za, zb], -1)
+        elif self.kind == "concat":
+            z = torch.cat([ha, hb], -1)
+        else:
+            g = torch.full_like(ha, 0.5) if self.fixed_gate else torch.sigmoid(self.gate(torch.cat([ha, hb], -1)))
+            z = g * ha + (1 - g) * hb
+            info["gate"] = g.mean(1)            # örnek başına ortalama görüntü ağırlığı (rapor: dağılım, ≥5 örnek)
+        return self.head(z), info
+
+
+def n_params(m):
+    return sum(p.numel() for p in m.parameters()), sum(p.numel() for p in m.parameters() if p.requires_grad)
+
+
+if __name__ == "__main__":
+    # öz-test (CPU, ön eğitimsiz zaman serisi modelleri): şekiller ve maske/dropout yolu
+    B = 4
+    batch = {"img": torch.randn(B, 5, 32, 32), "env": torch.randn(B, 180, 25), "env_mask": torch.ones(B, 180, 25, dtype=torch.bool),
+             "aud": torch.randn(B, 5, 800), "aud_mask": torch.ones(B, 5, dtype=torch.bool)}
+    assert mosaic(batch["img"]).shape == (B, 3, 224, 224)
+    for mod in ["env", "aud"]:
+        for arch in ["tcn", "patchtst", "tst"]:
+            out, _ = Unimodal(mod, arch)(batch)
+            assert out.shape == (B, 3), (mod, arch)
+            e, t = Encoder(mod, arch)(batch)
+            assert t.dim() == 3 and e.shape[0] == B
+    for kind in ["intermediate", "concat", "gated"]:
+        m = Fusion(("env", "tcn"), ("aud", "patchtst"), kind)
+        out, info = m(batch, drop=torch.tensor([[True, False]] * B))
+        assert out.shape == (B, 3)
+    assert torch.allclose(Fusion(("env", "tcn"), ("aud", "tcn"), "gated", fixed_gate=True)(batch)[1]["gate"], torch.tensor(0.5))
+    print("ok")
