@@ -1,6 +1,7 @@
 """Late fusion (karar düzeyi, R§4.2): tek modalite modellerinin olasılıkları ağırlıklı ortalanır.
 
     python src/late.py img_vit_small env_tcn aud_patchtst      # → oof/late-img+env+aud.csv (+ late_fixed, ~no-*)
+    python src/late.py img:best env:best aud:best              # her katta iç doğrulamada en iyi kodlayıcı (E.best_encoder)
 
 Üç modalitede yönergedeki p = α·pA + (1−α)·pB formülünün genellemesi: p = Σ α_m · p_m, Σ α_m = 1, α_m ≥ 0.
 α her dış katta ayrı, yalnız o katın iç doğrulama tahminleriyle (val/) seçilir: 0,05 adımlı ızgarada doğrulama
@@ -28,9 +29,18 @@ def simplex(n, step=0.05):
     return [np.array(c) / k for c in itertools.product(range(k + 1), repeat=n) if sum(c) == k]
 
 
+def read(m, sub):
+    """Bir modelin tahmin tablosu. 'img:best' → her kat için o katta seçilen kodlayıcının satırları birleştirilir."""
+    if not m.endswith(":best"):
+        return pd.read_csv(RES / sub / f"{m}.csv")
+    mod = m.split(":")[0]
+    parts = [pd.read_csv(RES / sub / f"{mod}_{E.best_encoder(mod, k)}.csv") for k in range(5)]
+    return pd.concat([d[d["fold"] == k] for k, d in enumerate(parts)])
+
+
 def load(models, sub):
     """Modellerin olasılıklarını aynı satır sırasına (fold, sample_id) dizer → (ortak tablo, [n, M, 3] olasılık)."""
-    dfs = [pd.read_csv(RES / sub / f"{m}.csv").sort_values(["fold", "sample_id"]).reset_index(drop=True) for m in models]
+    dfs = [read(m, sub).sort_values(["fold", "sample_id"]).reset_index(drop=True) for m in models]
     for d in dfs[1:]:
         assert (d[["fold", "sample_id"]].to_numpy() == dfs[0][["fold", "sample_id"]].to_numpy()).all(), "satırlar eşleşmiyor"
     return dfs[0], np.stack([d[E.PCOLS].to_numpy() for d in dfs], 1)
@@ -44,7 +54,7 @@ def blend(P, w, keep=None):
 
 
 def main(models):
-    names = [m.split("_", 1)[0] for m in models]
+    names = [m.replace(":", "_").split("_", 1)[0] for m in models]
     rid = "late-" + "+".join(names)
     va, Pv = load(models, "val")
     te, Pt = load(models, "oof")
@@ -72,7 +82,9 @@ def main(models):
         d.to_csv(RES / "oof" / f"{mid}.csv", index=False, float_format="%.5f")
     (RES / "runs").mkdir(parents=True, exist_ok=True)
     (RES / "runs" / f"{rid}.alpha.json").write_text(json.dumps(
-        {"models": models, "alpha_per_fold": {k: dict(zip(names, w.tolist())) for k, w in chosen.items()}}, indent=1))
+        {"models": models, "encoders_per_fold": {k: {n: E.best_encoder(n, k) for n, m in zip(names, models) if m.endswith(":best")}
+                                                  for k in chosen},
+         "alpha_per_fold": {k: dict(zip(names, w.tolist())) for k, w in chosen.items()}}, indent=1))
 
 
 if __name__ == "__main__":

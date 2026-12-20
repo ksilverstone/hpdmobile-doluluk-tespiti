@@ -12,6 +12,7 @@ sınıflar sayılır, pooled metrik hep 3 sınıflıdır.
 
 Kullanım:  python src/evaluate.py        → results/metrics_fold.csv, results/metrics_summary.csv (+ ekran tablosu)
 """
+import json
 import os
 from pathlib import Path
 
@@ -24,6 +25,18 @@ ROOT = Path(__file__).resolve().parents[1]
 RES = Path(os.environ.get("RESULTS_DIR", ROOT / "results"))  # Colab'da Drive klasörü
 CLASSES = [0, 1, 2]
 PCOLS = [f"p_class_{c}" for c in CLASSES]
+ARCHS = {"img": ["resnet50", "vit_small", "swin_tiny"], "env": ["tcn", "patchtst", "tst"], "aud": ["tcn", "patchtst", "tst"]}
+
+
+def best_encoder(mod, fold):
+    """Füzyonda kullanılacak kodlayıcı (R§2.3: kodlayıcı seçimi yalnız iç doğrulamada): bu katta, seçilen HP'deki iç
+    doğrulama Macro-F1'i en yüksek tek modalite modeli. Kat bazında seçilir; 5 katın ortalaması kullanılsaydı kat 3'ün
+    doğrulama evi H4 (= kat 2'nin test evi) kat 2'nin seçimine sızardı."""
+    score = {}
+    for arch in ARCHS[mod]:
+        hp = json.loads((RES / "runs" / f"{mod}_{arch}.selected.json").read_text())[str(fold)]
+        score[arch] = json.loads((RES / "runs" / f"{mod}_{arch}@hp{hp}" / f"fold{fold}.json").read_text())["best_val_macro_f1"]
+    return max(score, key=score.get)
 
 
 def save_oof(model_id, meta, idx, proba, fold, sub="oof", extra=None):

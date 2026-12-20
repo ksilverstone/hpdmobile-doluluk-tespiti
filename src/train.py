@@ -154,6 +154,8 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
         print(f"atlandı (bitti): {tag} kat {fold}")
         return
     torch.manual_seed(SEED + fold); np.random.seed(SEED + fold)
+    # 'img:best' → bu katın iç doğrulamasında en iyi görüntü kodlayıcısı (E.best_encoder); log'a gerçek ad yazılır
+    mods = [(m, E.best_encoder(m, fold) if a == "best" else a) for m, a in mods]
     build, keys, group, mdrop, names = spec(model_id, mods)
     aug = model_id.endswith("_aug") and "img" in keys
     lr = HP[group][hp]["lr"]
