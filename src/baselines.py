@@ -5,6 +5,7 @@
     lr_env          lojistik regresyon, ortam 30 dk özetleri (B)
     lr_aud          lojistik regresyon, ses özetleri (C)
     lr_img_env      A ⊕ B özellikleri tek modelde (en basit erken füzyon referansı)
+    lr_img_env_aud  A ⊕ B ⊕ C: üç modalitenin özellikleri tek modelde (fuse_early'nin doğrusal karşılığı, G-32)
     lr_hour         yalnız günün saati. Kısayol kontrolü: model "gece = herkes evde" kuralını mı öğreniyor? (fig02)
                     Derin modeller bunu belirgin geçemiyorsa sensörlerden değil saatten öğreniyor demektir.
 
@@ -62,9 +63,10 @@ def main():
         for s, ix in [("tr", tr), ("va", va), ("te", te)]:
             F[s]["hour"] = hour_feats(meta, ix)
             F[s]["img_env"] = np.c_[F[s]["img"], F[s]["env"]]
+            F[s]["img_env_aud"] = np.c_[F[s]["img"], F[s]["env"], F[s]["aud"]]
         prior = np.bincount(y[tr], minlength=3) / len(tr)
         save_oof("baseline_majority", meta, te, np.tile(prior, (len(te), 1)), k)
-        for name in ["img", "env", "aud", "img_env", "hour"]:
+        for name in ["img", "env", "aud", "img_env", "img_env_aud", "hour"]:
             m, C, log = fit_lr(F["tr"][name], y[tr], F["va"][name], y[va])
             save_oof(f"baseline_lr_{name}", meta, te, m.predict_proba(F["te"][name]), k)
             runs.setdefault(f"baseline_lr_{name}", {})[k] = {"C": C, "val_macro_f1": log, "n_features": F["tr"][name].shape[1]}

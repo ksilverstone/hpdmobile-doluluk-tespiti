@@ -81,6 +81,21 @@ def spec(model_id, mods=()):
             "pretrained" if "img" in names else "scratch", not nodrop, names)
 
 
+def param_groups(model, hp):
+    """Optimizer parametre grupları. Görüntü içeren füzyonda iki grup (G-32): ön eğitimli görüntü kodlayıcısı
+    HP["pretrained"][hp] ile, sıfırdan başlayan her şey (ortam/ses kodlayıcıları, izdüşüm, dikkat, gate, başlık)
+    HP["scratch"][hp] ile. Tek LR olsaydı ortam/ses kodlayıcıları tek modalite eğitimlerinin 3–10 katı küçük LR ile
+    eğitilirdi → füzyon, kendi kodlayıcılarından daha az eğitilmiş kodlayıcılarla kıyaslanırdı (A1 karışırdı)."""
+    params = [p for p in model.parameters() if p.requires_grad]
+    if not isinstance(model, M.Fusion) or "img" not in model.mods:
+        group = "pretrained" if isinstance(model, M.Unimodal) and model.enc.mod == "img" else "scratch"
+        return [{"params": params, "lr": HP[group][hp]["lr"]}]
+    img = [p for e in model.encs if e.mod == "img" for p in e.parameters() if p.requires_grad]
+    ids = {id(p) for p in img}
+    return [{"params": img, "lr": HP["pretrained"][hp]["lr"]},
+            {"params": [p for p in params if id(p) not in ids], "lr": HP["scratch"][hp]["lr"]}]
+
+
 def tensors(P, idx, st, keys, names=("img", "env"), chunk=20000):
     """Bir kümenin girdileri → CPU tensörleri (float16 / bool). Kat başına bir kez hazırlanır; GPU'ya batch'le gider."""
     out = {k: [] for k in keys}
@@ -178,9 +193,12 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
 
     model = build().to(DEV)
     bs = 64 if overfit else (128 if "img" in keys else 256)
-    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=0.05)
+    groups = param_groups(model, hp)
+    if len(groups) > 1:   # görüntülü füzyon: ön eğitimli görüntü kodlayıcı küçük LR, geri kalan (sıfırdan) büyük LR
+        lr = {"img_encoder": groups[0]["lr"], "rest": groups[1]["lr"]}
+    opt = torch.optim.AdamW(groups, weight_decay=0.05)
     steps = max_ep * ((min(ep_samples, len(tr)) + bs - 1) // bs) + 1
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=[g["lr"] for g in groups], total_steps=steps, pct_start=0.1)
     w = torch.tensor(len(tr) / (3 * np.bincount(meta["y"].to_numpy()[tr], minlength=3).clip(1)), dtype=torch.float32,
                      device=DEV)   # sınıf ağırlığı yalnız eğitim katından (R§5)
 
