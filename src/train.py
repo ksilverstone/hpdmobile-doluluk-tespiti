@@ -37,6 +37,8 @@ import models as M  # noqa: E402
 SEED = 42
 RES = E.RES
 CKPT = Path(os.environ.get("CKPT_DIR", D.ROOT / "checkpoints"))
+if D.PROTO:   # teşhis koşusu ana sonuçların (P2) ya da checkpoint'lerin üstüne yazamasın
+    assert RES.name == CKPT.name == f"DIAG_{D.PROTO}", f"RESULTS_DIR ve CKPT_DIR 'DIAG_{D.PROTO}' ile bitmeli"
 DEV = os.environ.get("DEVICE") or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
 # İki makul ayar (R§3.2). Ön eğitimli görüntü kodlayıcıya küçük LR (öğrendiğini bozmasın), sıfırdan eğitilen
@@ -301,7 +303,7 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
                          "pooling": "timm default head pooling" if e.mod == "img" else "mean over time/tokens"} for e in enc],
            "model_id": rid, "mods": mods, "hp": hp, "lr": lr, "fold": fold, "seed": SEED + fold,
            "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": ep_samples,
-           "max_epochs": max_ep, "patience": patience, "val_home": D.VAL_HOME[fold], "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
+           "max_epochs": max_ep, "patience": patience, "val_home": "all (same-home, time split)" if D.PROTO == "same" else D.VAL_HOME[fold], "proto": D.PROTO or "P2", "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
            "loss": "cross-entropy, class weights from training fold", "modality_dropout": f"p={DROP_P} per modality, at most one dropped" if mdrop else "none",
            "augmentation": "img: per-hub contrast ×U(0.6,1.4), brightness +U(-0.5,0.5) z, hub drop p=0.2" if aug else "none",
            "best_val_macro_f1": best, "history": hist, "train_sec": t_train, "data_prep_sec": t_data,

@@ -9,6 +9,7 @@ Girdiler (bir örnek = ev × 10 sn pencere, 5 hub yuvası):
     ses      [5, 800]     log1p zarf, eğitimden kanal ortalaması/std'si; boş yuva 0 + maske
 Elle özellikler (features): referans modeller ve early fusion için düşük seviye özet (R§4.1).
 """
+import os
 import warnings
 from pathlib import Path
 
@@ -19,6 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PACK = ROOT / "data" / "pack"
 ENV_LEN = 180  # 180 × 10 sn = 30 dk geçmiş
 N_FOLDS = 5
+# Teşhis deneyi seçimi (G-36). Boş = ana protokol (değişmedi).
+#   same     : eğitim ve test AYNI evlerden, test her evin son %20'si → "model tanıdığı evde öğrenebiliyor mu?"
+#   homenorm : ana bölme, ama her ev kendi ortalama/std'siyle ölçeklenir (etiket kullanılmaz)
+PROTO = os.environ.get("PROTO", "")
+assert PROTO in ("", "same", "homenorm"), PROTO
 
 
 def load(pack=PACK):
@@ -39,9 +45,24 @@ def load(pack=PACK):
 VAL_HOME = {0: "H5", 1: "H5", 2: "H5", 3: "H4", 4: "H5"}
 
 
+def split_same(meta, gap_h=6):
+    """Teşhis T1: her evin zaman sırası → eğitim | 6 sa boşluk | doğrulama | 6 sa boşluk | test (evin son %20'si).
+    Test = pack'teki part=="val" satırları. Doğrulama, kalan sürenin son %20'si. Boşluk: komşu pencereler neredeyse
+    aynı olduğundan bitişik parçalar kopya sızıntısı yapardı."""
+    tr, va = [], []
+    for _, d in meta[meta["part"] == "train"].groupby("home"):
+        d = d.sort_values("ts")
+        cut = d["ts"].iloc[int(len(d) * 0.8)]
+        va.append(d.index[d["ts"] >= cut])
+        tr.append(d.index[d["ts"] < cut - pd.Timedelta(hours=gap_h)])
+    return (np.sort(np.concatenate(tr)), np.sort(np.concatenate(va)), np.flatnonzero(meta["part"].to_numpy() == "val"))
+
+
 def split(meta, k):
     """k. dış kat → (eğitim, doğrulama, test) örnek indeksleri.
     Test = k. katın evleri. Doğrulama = VAL_HOME[k] evinin bütün örnekleri. Eğitim = kalan evlerin bütün örnekleri."""
+    if PROTO == "same":
+        return split_same(meta)
     home = meta["home"].to_numpy()
     test = meta["fold"].to_numpy() == k
     val = home == VAL_HOME[k]
@@ -61,7 +82,23 @@ def env_window(P, rows, L=ENV_LEN):
     return x, ~np.isnan(x)
 
 
+def home_code(P, idx):
+    """Örneklerin ev numarası: H1 → 0 … H6 → 5."""
+    return P["meta"]["home"].to_numpy()[idx].astype(str).astype("U2").view("U1").reshape(-1, 2)[:, 1].astype(int) - 1
+
+
 def fit_norm(P, tr):
+    """Ölçekleme istatistikleri. Ana protokol: yalnız eğitim örnekleri. Teşhis T2 (PROTO=homenorm): her ev için ayrı,
+    o evin kendi sensör değerlerinden. Etiket kullanılmaz ama test evinin girdileri kullanılır ("transductive");
+    bu yüzden ana sonuç değil, ek deney olarak raporlanır."""
+    if PROTO != "homenorm":
+        return norm_stats(P, tr)
+    code = home_code(P, np.arange(len(P["meta"])))
+    per = [norm_stats(P, np.flatnonzero(code == h)) for h in range(6)]
+    return {"by_home": True, **{k: np.stack([s[k] for s in per]) for k in per[0]}}
+
+
+def norm_stats(P, tr):
     """Eğitim örneklerinden ölçekleme istatistikleri. Yalnız gerçekten ölçülmüş değerler (maske açık) sayılır.
     Büyük dizilerden seyreltilmiş örneklem (her 10. eğitim örneği) yeterli ve hızlı."""
     s = np.sort(tr[::10])
@@ -84,14 +121,18 @@ def fit_norm(P, tr):
 def inputs(P, idx, st):
     """Model girdileri (numpy). torch tarafı bunları olduğu gibi tensöre çevirir."""
     idx = np.asarray(idx)
+    if st.get("by_home"):   # her örneğe kendi evinin istatistiği
+        h = home_code(P, idx)
+        st = {k: v[h] for k, v in st.items() if k != "by_home"}
+    s = lambda k, shape: np.asarray(st[k], "float32").reshape(shape)
     img_m = P["img_mask"][idx]
-    img = (P["img"][idx].astype("float32") / 255 - st["img_mu"]) / st["img_sd"] * img_m[..., None, None]
+    img = (P["img"][idx].astype("float32") / 255 - s("img_mu", (-1, 1, 1, 1))) / s("img_sd", (-1, 1, 1, 1)) * img_m[..., None, None]
     aud_m = P["aud_mask"][idx]
-    aud = np.clip((P["aud"][idx].astype("float32") - st["aud_mu"][:, None]) / st["aud_sd"][:, None], -10, 10) * aud_m[..., None]
+    aud = np.clip((P["aud"][idx].astype("float32") - s("aud_mu", (-1, 5, 1))) / np.maximum(s("aud_sd", (-1, 5, 1)), 1e-3), -10, 10) * aud_m[..., None]
     e, e_m = env_window(P, P["meta"]["row"].to_numpy()[idx])
     # ±10'a kırpma: eğitimde neredeyse sabit bir kanal (ör. 400 ppm'de takılı eCO2) başka evde oynarsa z-skoru
     # yüz binlere çıkıp float16'yı taşırıyordu (inf → NaN kayıp). 10 std zaten "aşırı uç" demek; bilgi kaybı yok.
-    env = np.clip(np.nan_to_num((e - st["env_mu"]) / st["env_sd"]), -10, 10)
+    env = np.clip(np.nan_to_num((e - s("env_mu", (-1, 1, 25))) / s("env_sd", (-1, 1, 25))), -10, 10)
     return {"img": img, "img_mask": img_m, "aud": aud, "aud_mask": aud_m, "env": env.astype("float32"), "env_mask": e_m,
             "y": P["meta"]["y"].to_numpy()[idx]}
 
@@ -126,6 +167,12 @@ if __name__ == "__main__":
     for k in range(N_FOLDS):
         tr, va, te = split(m, k)
         H = [set(m.home.iloc[ix]) for ix in (tr, va, te)]
+        if PROTO == "same":   # aynı evler; her evde eğitim < doğrulama < test, arada ≥ 6 saat
+            assert H[0] == H[1] == H[2] and len(H[0]) == 6
+            for hh in H[0]:
+                a, b, c = (m.iloc[ix].loc[m.home.iloc[ix] == hh, "ts"] for ix in (tr, va, te))
+                assert b.min() - a.max() >= pd.Timedelta(hours=6) and c.min() - b.max() >= pd.Timedelta(hours=5.9), hh
+            continue
         assert not (H[0] & H[1] or H[0] & H[2] or H[1] & H[2]), "eğitim/doğrulama/test evleri ayrık olmalı"
         assert len(tr) + len(va) + len(te) == len(m)
     tr, va, te = split(m, 0)
@@ -141,4 +188,7 @@ if __name__ == "__main__":
     F = features(P, tr[:512], st)
     assert F["img"].shape[1] == 95 and F["env"].shape[1] == 100 and F["aud"].shape[1] == 20
     assert all(np.isfinite(v).all() for v in F.values())
-    print("ok")
+    if PROTO == "homenorm":   # test evinin sensörleri de artık kendi içinde z-skoru
+        X = inputs(P, te[::50], st)
+        assert abs(float(X["env"][X["env_mask"]].mean())) < 0.3
+    print("ok", PROTO or "ana protokol")
