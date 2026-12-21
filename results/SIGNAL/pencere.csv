@@ -1,0 +1,151 @@
+ev,sinyal,dk,auc
+H1,maks,1,0.6664
+H1,maks,10,0.7254
+H1,maks,30,0.7561
+H1,maks,60,0.7560
+H1,maks,120,0.7511
+H1,kare farkı,1,0.6582
+H1,kare farkı,10,0.7058
+H1,kare farkı,30,0.7247
+H1,kare farkı,60,0.7294
+H1,kare farkı,120,0.7271
+H1,karede insan (YOLO),1,0.6946
+H1,karede insan (YOLO),10,0.7311
+H1,karede insan (YOLO),30,0.7493
+H1,karede insan (YOLO),60,0.7495
+H1,karede insan (YOLO),120,0.7277
+H1,temp_c,1,0.7538
+H1,temp_c,10,0.7571
+H1,temp_c,30,0.7565
+H1,temp_c,60,0.7516
+H1,temp_c,120,0.7403
+H1,co2eq_ppm,1,0.5856
+H1,co2eq_ppm,10,0.6425
+H1,co2eq_ppm,30,0.6909
+H1,co2eq_ppm,60,0.7204
+H1,co2eq_ppm,120,0.7342
+H2,maks,1,0.6381
+H2,maks,10,0.7087
+H2,maks,30,0.7314
+H2,maks,60,0.7355
+H2,maks,120,0.7390
+H2,kare farkı,1,0.6888
+H2,kare farkı,10,0.7583
+H2,kare farkı,30,0.7823
+H2,kare farkı,60,0.7864
+H2,kare farkı,120,0.7775
+H2,karede insan (YOLO),1,0.7228
+H2,karede insan (YOLO),10,0.8005
+H2,karede insan (YOLO),30,0.8340
+H2,karede insan (YOLO),60,0.8394
+H2,karede insan (YOLO),120,0.8276
+H2,temp_c,1,0.6728
+H2,temp_c,10,0.6695
+H2,temp_c,30,0.6619
+H2,temp_c,60,0.6515
+H2,temp_c,120,0.6331
+H2,co2eq_ppm,1,0.5938
+H2,co2eq_ppm,10,0.6105
+H2,co2eq_ppm,30,0.6277
+H2,co2eq_ppm,60,0.6455
+H2,co2eq_ppm,120,0.6812
+H3,maks,1,0.7603
+H3,maks,10,0.8268
+H3,maks,30,0.8411
+H3,maks,60,0.8430
+H3,maks,120,0.8398
+H3,kare farkı,1,0.6545
+H3,kare farkı,10,0.7105
+H3,kare farkı,30,0.7358
+H3,kare farkı,60,0.7417
+H3,kare farkı,120,0.7310
+H3,karede insan (YOLO),1,0.7286
+H3,karede insan (YOLO),10,0.8218
+H3,karede insan (YOLO),30,0.8650
+H3,karede insan (YOLO),60,0.8676
+H3,karede insan (YOLO),120,0.8465
+H3,temp_c,1,0.3505
+H3,temp_c,10,0.3488
+H3,temp_c,30,0.3478
+H3,temp_c,60,0.3443
+H3,temp_c,120,0.3395
+H3,co2eq_ppm,1,0.2831
+H3,co2eq_ppm,10,0.2937
+H3,co2eq_ppm,30,0.3013
+H3,co2eq_ppm,60,0.3068
+H3,co2eq_ppm,120,0.3178
+H4,maks,1,0.5810
+H4,maks,10,0.6149
+H4,maks,30,0.6169
+H4,maks,60,0.5956
+H4,maks,120,0.5493
+H4,kare farkı,1,0.5211
+H4,kare farkı,10,0.5580
+H4,kare farkı,30,0.5680
+H4,kare farkı,60,0.5554
+H4,kare farkı,120,0.5187
+H4,karede insan (YOLO),1,0.5560
+H4,karede insan (YOLO),10,0.5954
+H4,karede insan (YOLO),30,0.6048
+H4,karede insan (YOLO),60,0.5792
+H4,karede insan (YOLO),120,0.4951
+H4,temp_c,1,0.6125
+H4,temp_c,10,0.6096
+H4,temp_c,30,0.6102
+H4,temp_c,60,0.6067
+H4,temp_c,120,0.6025
+H4,co2eq_ppm,1,0.5635
+H4,co2eq_ppm,10,0.5651
+H4,co2eq_ppm,30,0.5619
+H4,co2eq_ppm,60,0.5546
+H4,co2eq_ppm,120,0.5278
+H5,maks,1,0.7312
+H5,maks,10,0.7800
+H5,maks,30,0.7970
+H5,maks,60,0.7952
+H5,maks,120,0.7610
+H5,kare farkı,1,0.6456
+H5,kare farkı,10,0.7016
+H5,kare farkı,30,0.7125
+H5,kare farkı,60,0.7204
+H5,kare farkı,120,0.6905
+H5,karede insan (YOLO),1,0.7014
+H5,karede insan (YOLO),10,0.7873
+H5,karede insan (YOLO),30,0.7969
+H5,karede insan (YOLO),60,0.7793
+H5,karede insan (YOLO),120,0.7521
+H5,temp_c,1,0.6621
+H5,temp_c,10,0.6594
+H5,temp_c,30,0.6534
+H5,temp_c,60,0.6479
+H5,temp_c,120,0.6360
+H5,co2eq_ppm,1,0.6498
+H5,co2eq_ppm,10,0.6715
+H5,co2eq_ppm,30,0.6776
+H5,co2eq_ppm,60,0.6757
+H5,co2eq_ppm,120,0.6623
+H6,maks,1,0.5431
+H6,maks,10,0.5822
+H6,maks,30,0.5878
+H6,maks,60,0.5866
+H6,maks,120,0.5774
+H6,kare farkı,1,0.6035
+H6,kare farkı,10,0.6382
+H6,kare farkı,30,0.6497
+H6,kare farkı,60,0.6570
+H6,kare farkı,120,0.6583
+H6,karede insan (YOLO),1,0.5661
+H6,karede insan (YOLO),10,0.6347
+H6,karede insan (YOLO),30,0.6835
+H6,karede insan (YOLO),60,0.7094
+H6,karede insan (YOLO),120,0.7214
+H6,temp_c,1,0.7622
+H6,temp_c,10,0.7650
+H6,temp_c,30,0.7728
+H6,temp_c,60,0.7739
+H6,temp_c,120,0.7706
+H6,co2eq_ppm,1,0.5303
+H6,co2eq_ppm,10,0.5390
+H6,co2eq_ppm,30,0.5494
+H6,co2eq_ppm,60,0.5617
+H6,co2eq_ppm,120,0.5849

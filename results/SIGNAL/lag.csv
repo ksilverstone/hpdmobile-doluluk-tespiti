@@ -1,0 +1,19 @@
+ev,sinyal,en_iyi_kayma_dk,r_en_iyi,r_0
+H1,ses std,0,0.0651,0.0651
+H1,görüntü kare farkı,0,0.1472,0.1472
+H1,görüntü karede insan (YOLO),0,0.2325,0.2325
+H2,ses std,0,0.0809,0.0809
+H2,görüntü kare farkı,0,0.2839,0.2839
+H2,görüntü karede insan (YOLO),0,0.4947,0.4947
+H3,ses std,0,0.0320,0.0320
+H3,görüntü kare farkı,0,0.1838,0.1838
+H3,görüntü karede insan (YOLO),0,0.3583,0.3583
+H4,ses std,0,0.0364,0.0364
+H4,görüntü kare farkı,0,0.0953,0.0953
+H4,görüntü karede insan (YOLO),0,0.1461,0.1461
+H5,ses std,0,0.0862,0.0862
+H5,görüntü kare farkı,0,0.2021,0.2021
+H5,görüntü karede insan (YOLO),0,0.3640,0.3640
+H6,ses std,0,0.0980,0.0980
+H6,görüntü kare farkı,0,0.1216,0.1216
+H6,görüntü karede insan (YOLO),0,0.2153,0.2153
