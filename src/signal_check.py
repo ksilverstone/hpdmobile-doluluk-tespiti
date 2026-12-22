@@ -190,6 +190,26 @@ def deep(P, homes=("H1", "H2", "H3", "H4", "H5", "H6")):
     print("\nKapsama:"); print(K.to_string(index=False, float_format=f))
 
 
+def shortcut():
+    """Ev kısayolu (G-41): sensöre hiç bakmadan yalnız "hangi ev" (ya da "hangi ev + saat") bilinse eğitim kaybı kaça iner?
+    Model eğitilmez, yalnız sayım: her grupta en iyi sabit olasılık = o grubun ağırlıklı sınıf payı. Kayıp ve sınıf ağırlığı
+    train.py ile aynı."""
+    P = D.load(); m = P["meta"]; y = m["y"].to_numpy(); home = m["home"].astype(str).to_numpy()
+    def ce(key, y, w):
+        t = pd.crosstab(key, y).reindex(columns=[0, 1, 2], fill_value=0).to_numpy() * w
+        q = t / t.sum(1, keepdims=True)
+        return -(t * np.log(np.where(q > 0, q, 1))).sum() / t.sum()
+    rows = []
+    for k in range(D.N_FOLDS):
+        tr = D.split(m, k)[0]
+        w = len(tr) / (3 * np.bincount(y[tr], minlength=3))
+        eh = np.char.add(home[tr], m["hour"].astype(str).to_numpy()[tr].astype(str))
+        rows.append({"kat": k, "bilgisiz": np.log(3), "yalniz_ev": ce(home[tr], y[tr], w), "ev_saat": ce(eh, y[tr], w)})
+    R = pd.DataFrame(rows)
+    assert (R["yalniz_ev"] <= R["bilgisiz"] + 1e-9).all() and (R["ev_saat"] <= R["yalniz_ev"] + 1e-9).all()
+    R.to_csv(RES / "ev_kisayolu.csv", index=False, float_format="%.4f"); print(R.round(3).to_string(index=False))
+
+
 if __name__ == "__main__":
     y = np.r_[np.zeros(100), np.ones(100)].astype(bool)           # öz-test
     assert auc(np.arange(200.), y) == 1 and abs(auc(np.zeros(200), y) - .5) < 1e-9
@@ -197,4 +217,4 @@ if __name__ == "__main__":
     o = np.repeat(o[:100], 50); x = np.roll(o.astype(float), 20)
     assert lag_scan(x, o, ts.dt.hour.to_numpy(), ts, np.arange(-60, 61, 10)).argmax() == 8
     RES.mkdir(parents=True, exist_ok=True)
-    deep(D.load()) if "--deep" in sys.argv else main()
+    shortcut() if "--shortcut" in sys.argv else deep(D.load()) if "--deep" in sys.argv else main()
