@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import (accuracy_score, average_precision_score, balanced_accuracy_score, f1_score,
+from sklearn.metrics import (accuracy_score, average_precision_score, f1_score,
                              precision_score, recall_score, roc_auc_score)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +63,7 @@ def metrics(y, p):
     (vize bölme kuralı: {H2+H6} testinde 2+ yalnız 91 örnek, %0,2 → o katın macro-F1'i 2 sınıflı). Pooled hep 3 sınıflı."""
     pred = p.argmax(1)
     lab = [c for c in CLASSES if (y == c).mean() >= 0.01]
-    r = {"n": len(y), "accuracy": accuracy_score(y, pred), "balanced_accuracy": balanced_accuracy_score(y, pred),
+    r = {"n": len(y), "accuracy": accuracy_score(y, pred), "balanced_accuracy": recall_score(y, pred, labels=lab, average="macro", zero_division=0),  # Macro-F1 ile aynı sınıflar (G-41)
          "macro_f1": f1_score(y, pred, labels=lab, average="macro", zero_division=0),
          "macro_precision": precision_score(y, pred, labels=lab, average="macro", zero_division=0),
          "macro_recall": recall_score(y, pred, labels=lab, average="macro", zero_division=0),

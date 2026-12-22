@@ -2,6 +2,7 @@
 
     python src/diagnose.py <P2 klasörü> <DIAG_same klasörü> <DIAG_homenorm klasörü>
     python src/diagnose.py --hist <P2 klasörü> <DIAG_hist klasörü>      (G-39: 30 dk geçmiş denemesi, karar kuralı)
+    python src/diagnose.py --p3 <results klasörü>                       (G-42: eğitim düzeni düzeltmesi, karar kuralı)
 
 T1  Aynı ev      : model, tanıdığı evlerin sonraki günlerinde şansı ve "ev + saat" alışkanlığını geçiyor mu?
 T2  Ev ölçekleme : her evi kendi seviyesine göre ölçeklemek, aynı model × kat × HP'de skoru değiştiriyor mu?
@@ -113,7 +114,55 @@ def hist_rule(T, ch):
     return pd.DataFrame(rows)
 
 
+P3_MODELS = ["img_resnet50", "env_tcn", "aud_patchtst", "fuse_early-img+env+aud"]
+
+
+def p3_table(res):
+    """Denemenin bütün koşuları: kol × model × HP × kat. val_best = seçilen modelin skoru (protokolün kullandığı model),
+    val_late = son 10 ölçümün ortalaması (seçim yok, bu yüzden 'en iyiyi seçme' şansından etkilenmez)."""
+    rows = []
+    for arm in ("p3a", "p3b", "p3c"):
+        for f in sorted((res / f"DIAG_{arm}" / "runs").glob("*@hp*/fold*.json")):
+            d = json.loads(f.read_text()); v = [h["val_macro_f1"] for h in d["history"]]
+            rows.append({"kol": arm, "model": d["model_id"], "hp": d["hp"], "kat": d["fold"], "val_best": d["best_val_macro_f1"],
+                         "val_late": np.mean(v[-10:]), "best_olcum": int(np.argmax(v)), "coktu": d["collapsed"]})
+    return pd.DataFrame(rows)
+
+
+def p3_rule(T, old, new):
+    """G-42 karar kuralı (koşudan önce yazıldı), yalnız doğrulama. 'new' kolu 'old' yerine geçer, eğer 4 model birlikte:
+    ortalama val_best farkı ≥ +0,02 · en az 3 modelde pozitif · kat 3'te (doğrulama evi H4) pozitif · val_late farkı > 0."""
+    P = T[T["model"].isin(P3_MODELS)].pivot_table(index=["model", "hp", "kat"], columns="kol", values=["val_best", "val_late"])
+    b, l = (P[v][new] - P[v][old] for v in ("val_best", "val_late"))
+    assert b.notna().all() and set(b.index.get_level_values("model")) == set(P3_MODELS), "eksik koşu"
+    per = b.groupby("model").mean()                                     # önce HP ve kat, sonra modeller ortalanır
+    h4 = b[b.index.get_level_values("kat") == 3].groupby("model").mean().mean()
+    r = {"karşılaştırma": f"{old} → {new}", "ort_fark": per.mean(), "artan_model": int((per > 0).sum()), "H4_fark": h4,
+         "late_fark": l.groupby("model").mean().mean()}
+    r["geçti"] = bool(r["ort_fark"] >= .02 and r["artan_model"] >= 3 and h4 > 0 and r["late_fark"] > 0)
+    return r, per
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--p3":
+        res = Path(sys.argv[2]); T = p3_table(res)
+        a, pa = p3_rule(T, "p3a", "p3b"); base = "p3b" if a["geçti"] else "p3a"
+        out = res / "DIAG"; out.mkdir(exist_ok=True); R = [a]; per = {a["karşılaştırma"]: pa}
+        c, pc = p3_rule(T, "p3b", "p3c"); R.append(c); per[c["karşılaştırma"]] = pc
+        if a["geçti"] and c["geçti"]:      # p3c, p3b'nin üstüne kurulu: ancak p3b geçtiyse seçilebilir
+            base = "p3c"
+        # takvimin denetimi: P2'nin en iyi doğrulama skoru (aynı model × HP × kat)
+        p2 = lambda r: json.loads((res / "P2" / "runs" / f"{r.model}@hp{r.hp}" / f"fold{r.kat}.json").read_text())["best_val_macro_f1"]
+        S = T[(T["kol"] == "p3a") & T["model"].isin(P3_MODELS)].copy(); S["P2"] = [p2(r) for r in S.itertuples()]
+        T.to_csv(out / "p3_runs.csv", index=False, float_format="%.4f"); pd.DataFrame(R).to_csv(out / "p3_rule.csv", index=False, float_format="%.4f")
+        f = lambda v: f"{v:.3f}"
+        print("Doğrulama Macro-F1, HP ve kat ortalaması:"); print(T.groupby(["model", "kol"])[["val_best", "val_late", "best_olcum"]].mean().unstack().to_string(float_format=f))
+        print("\nTakvim (P2 → p3a, val_best):"); print(S.groupby("model")[["P2", "val_best"]].mean().to_string(float_format=f))
+        print("\nModel başına fark:"); print(pd.DataFrame(per).to_string(float_format=f))
+        print("\nKural:"); print(pd.DataFrame(R).to_string(index=False, float_format=f))
+        print("\nÇöken koşular:", T.loc[T["coktu"], ["kol", "model", "hp", "kat"]].values.tolist() or "yok")
+        print(f"\nSEÇİLEN KOL: {base}" if (S["val_best"] - S["P2"]).groupby(S["model"]).mean().mean() >= -.02 else "\nTAKVİM P2'den > 0,02 KÖTÜ: karar yok, sahibe sor")
+        sys.exit()
     if sys.argv[1:] == ["--check"]:
         rng = np.random.default_rng(1)
         y = rng.integers(0, 3, 3000)
@@ -125,6 +174,11 @@ if __name__ == "__main__":
                           for k, d in enumerate(ds)])
         assert hist_rule(T, [.27] * 5).set_index("model")["geçti"].to_dict() == {"H4 düşer": False, "az": False, "iyi": True}
         assert not hist_rule(T, [.30] * 5)["geçti"].any()   # rastgeleye çok yakın skor geçemez
+        mk = lambda up: pd.DataFrame([{"kol": a, "model": n, "hp": 0, "kat": k, "val_best": .3 + (a == "p3b") * up[i], "val_late": .3 + (a == "p3b") * up[i]}
+                                      for a in ("p3a", "p3b") for i, n in enumerate(P3_MODELS) for k in range(5)])
+        assert p3_rule(mk([.05, .03, .02, -.01]), "p3a", "p3b")[0]["geçti"] and not p3_rule(mk([.1, .1, -.01, -.01]), "p3a", "p3b")[0]["geçti"]
+        X = mk([.05] * 4); X.loc[(X["kol"] == "p3b") & (X["kat"] == 3), "val_best"] = .29
+        assert not p3_rule(X, "p3a", "p3b")[0]["geçti"]     # H4'te düşen kol geçemez
         print("diagnose --check ok"); sys.exit()
     if sys.argv[1] == "--hist":   # G-39: 30 dk geçmiş denemesi, P2 ile aynı model × kat × HP'de eşleştirilmiş
         p2, hi = map(Path, sys.argv[2:4])

@@ -46,6 +46,14 @@ DEV = os.environ.get("DEVICE") or ("cuda" if torch.cuda.is_available() else "mps
 HP = {"pretrained": [{"lr": 1e-4}, {"lr": 3e-4}], "scratch": [{"lr": 3e-4}, {"lr": 1e-3}]}
 EPOCH_SAMPLES = 60_000   # bir "epoch" = eğitimden rastgele 60 bin örnek (komşu pencereler benzer; tam tur gereksiz)
 MAX_EPOCHS, PATIENCE = 15, 3
+# Eğitim düzeni düzeltmesi (G-42). Her kol bir öncekine TEK değişiklik ekler:
+#   p3a = takvim : 240 bin örnek, her 12 binde bir doğrulama (20 ölçüm), sabır yok; LR takvimi tam bu süreye kurulu,
+#                  yani her koşuda LR sonuna kadar iner. Kullanılan model yine doğrulamada en iyi ölçümdeki modeldir.
+#   p3b = p3a + ev dengeli kayıp (home_balance): evi tanımak kayıpta hiçbir kazanç sağlamaz.
+#   p3c = p3b + hub karıştırma (permute_hubs): model "1 numaralı kutu şu odadadır" diye ezberleyemez.
+P3 = D.PROTO in ("p3a", "p3b", "p3c")
+if P3:
+    EPOCH_SAMPLES, MAX_EPOCHS, PATIENCE = 12_000, 20, 10**9
 DROP_P = 0.1             # modality dropout: her modalite örnek başına %10 olasılıkla düşer; aynı anda en fazla biri
 KEYS = {"img": ["img"], "env": ["env", "env_mask"], "aud": ["aud", "aud_mask"]}
 
@@ -129,6 +137,63 @@ def augment_img(x, p_drop=0.2):
     return (x * c + b) * (present & keep)[..., None, None]
 
 
+def home_balance(home, y):
+    """Ev dengeli kayıp: örnek ağırlığı w [n] ve o evde sayılacak sınıflar ok [n, 3].
+    Bir evde payı < %1 olan sınıf (H2 ve H6'da 2+) o evin softmax'ından çıkarılır; kalan sınıflar evin İÇİNDE eşit
+    ağırlık alır, evler de kendi aralarında eşittir. Neden: genel sınıf ağırlığıyla 'bu ev H6, demek ki 2+ değil'
+    ezberi kaybı düşürüyordu (G-41). Burada evi bilmek, bilgisiz tahminden daha düşük kayıp vermez."""
+    w, ok = np.zeros(len(y), "float32"), np.ones((len(y), 3), bool)
+    for h in np.unique(home):
+        m = home == h
+        n = np.bincount(y[m], minlength=3)
+        use = n / n.sum() >= 0.01
+        w[m] = np.where(use, 1 / (use.sum() * n.clip(1)), 0)[y[m]]
+        ok[m] = use
+    ok[w == 0] = True       # sayılmayan örnek (H2'deki 91 '2+'): ağırlığı 0, maske açık kalır ki log(0)·0 = NaN olmasın
+    return w / w.mean(), ok
+
+
+def loss_fn(out, batch, w):
+    """Ağırlıklı çapraz entropi. Ana protokol: sınıf ağırlığı w. Ev dengeli kolda örnek ağırlığı ve sınıf maskesi."""
+    if "w" not in batch:
+        return F.cross_entropy(out.float(), batch["y"], weight=w)
+    l = F.cross_entropy(out.float().masked_fill(~batch["ok"], float("-inf")), batch["y"], reduction="none")
+    return (l * batch["w"]).sum() / batch["w"].sum()
+
+
+# elle özelliklerin düzeni (data.features): (hub'dan önceki blok sayısı, hub başına özellik)
+FEAT_LAYOUT = {"img": (1, 19), "env": (4, 5), "aud": (4, 1)}
+
+
+def permute_hubs(batch, names):
+    """Her örnekte 5 hub yuvasının sırasını rastgele değiştirir; bütün modalitelerde AYNI sıra (yalnız eğitimde).
+    Aynı numaralı kutu her evde başka bir yerde durduğu için yuva numarasının yeni evde anlamı yoktur."""
+    B = len(batch["y"])
+    perm = torch.rand(B, 5, device=batch["y"].device).argsort(1)
+    b, r = dict(batch), torch.arange(B, device=perm.device)[:, None]
+    for k in ("img", "aud", "aud_mask"):                       # [B, 5, ...]
+        if k in b:
+            b[k] = b[k][r, perm]
+    for k in ("env", "env_mask"):                              # [B, 180, 25] = 5 hub × 5 sensör
+        if k in b:
+            x = b[k].view(B, -1, 5, 5)
+            b[k] = x.transpose(1, 2)[r, perm].transpose(1, 2).reshape(B, -1, 25)
+    if "feat" in b:
+        parts = []
+        for m, x in zip(names, b["feat"].split([M.FEAT_DIM[m] for m in names], 1)):
+            n, d = FEAT_LAYOUT[m]
+            parts.append(x.reshape(B, n, 5, d).transpose(1, 2)[r, perm].transpose(1, 2).reshape(B, -1))
+        b["feat"] = torch.cat(parts, 1)
+    return b
+
+
+def collapsed(hist):
+    """Eğitim çöktü mü? Son ölçümdeki eğitim kaybı en düşük değerin 1,5 katını aştıysa evet (G-41: intermediate hp1).
+    Yalnız eğitim kaybına bakar; doğrulama ve test sonucuna bakmaz."""
+    t = [h["train_loss"] for h in hist]
+    return bool(not np.isfinite(t).all() or t[-1] > 1.5 * min(t))
+
+
 def batches(T, order, bs):
     for a in range(0, len(order), bs):
         ix = order[a:a + bs]
@@ -191,8 +256,14 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     st = D.fit_norm(P, tr)
     t0 = time.time()
     Ttr, Tva, Tte = (tensors(P, ix, st, keys, names) for ix in (tr, va, te))
+    if D.PROTO in ("p3b", "p3c"):
+        wi, ok = home_balance(meta["home"].astype(str).to_numpy()[tr], meta["y"].to_numpy()[tr])
+        Ttr["w"], Ttr["ok"] = torch.from_numpy(wi), torch.from_numpy(ok)
     t_data = time.time() - t0
 
+    # P3: sık ölçüm, doğrulama evinin her 3. dakikasıyla (komşu dakikalar neredeyse aynı; ölçüm 3 kat ucuzlar). Seçilen
+    # modelin kayda geçen doğrulama skoru eğitim bitince bütün doğrulama evinden hesaplanır.
+    Tmon = {k: v[::3] for k, v in Tva.items()} if P3 and not dry else Tva
     model = build().to(DEV)
     bs = 64 if overfit else (128 if "img" in keys else 256)
     groups = param_groups(model, hp)
@@ -225,6 +296,8 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
         for batch in batches(Ttr, order, bs):
             if aug:
                 batch["img"] = augment_img(batch["img"])
+            if D.PROTO == "p3c":
+                batch = permute_hubs(batch, names)
             with torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
                 if isinstance(model, (M.Fusion, M.EarlyFusion)):
                     d = None
@@ -235,15 +308,15 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
                     out, _ = model(batch, drop=d)
                 else:
                     out, _ = model(batch)
-                loss = F.cross_entropy(out.float(), batch["y"], weight=w)
+                loss = loss_fn(out, batch, w)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step(); sched.step()
             tl += loss.item() * len(batch["y"]); n += len(batch["y"])
         t_train += time.time() - t1
-        pv, _, vl = predict(model, Tva, bs * 2)
-        m = E.metrics(Tva["y"].numpy(), pv)
+        pv, _, vl = predict(model, Tmon, bs * 2)
+        m = E.metrics(Tmon["y"].numpy(), pv)
         hist.append({"epoch": ep, "train_loss": tl / n, "val_loss": vl, "val_macro_f1": m["macro_f1"],
                      "val_accuracy": m["accuracy"], "sec": time.time() - t1})
         print(f"{tag} kat {fold} ep {ep}: train {tl / n:.4f}  val {vl:.4f}  F1 {m['macro_f1']:.4f}")
@@ -252,13 +325,15 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         else:
             bad += 1
-        if not dry:
+        if not dry and (not P3 or (ep + 1) % 5 == 0):   # P3'te ölçüm sık: Drive'a 5 ölçümde bir yaz
             torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "hist": hist,
                         "best": best, "best_state": best_state, "epoch": ep, "bad": bad}, ck)
 
     if overfit:   # son epoch modeli (en iyi değil): ezberin ulaştığı nokta
         pv, _, _ = predict(model, Ttr, bs * 2)
         y = Ttr["y"].numpy()
+        if "ok" in Ttr:   # ev dengeli kayıpta H2/H6 örneğine 2+ çıktısı hiç öğretilmez; ezber testi de onu saymaz
+            pv = pv * Ttr["ok"].numpy()
         hit = pv.argmax(1) == y
         # Bilgi taşıyan örnek: modelin kullandığı modalitelerden en az biri ölçülmüş. Hiç karesi olmayan (karanlık)
         # pencerelerin girdisi birebir aynıdır (hepsi 0); farklı etiketli aynı girdiyi hiçbir model ezberleyemez.
@@ -283,6 +358,8 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     t2 = time.time()
     pv, gv, _ = predict(model, Tva, bs * 2)
     pt, gt, _ = predict(model, Tte, bs * 2)
+    if P3:
+        best = E.metrics(Tva["y"].numpy(), pv)["macro_f1"]
     t_inf = (time.time() - t2) / (len(va) + len(te)) * 1000
     gx = lambda g: None if g is None else {f"gate_{m}": g[:, i] for i, m in enumerate(names)}
     E.save_oof(tag, meta, va, pv, fold, sub="val_hp", extra=gx(gv))
@@ -304,7 +381,8 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
            "model_id": rid, "mods": mods, "hp": hp, "lr": lr, "fold": fold, "seed": SEED + fold,
            "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": ep_samples,
            "max_epochs": max_ep, "patience": patience, "val_home": "all (same-home, time split)" if D.PROTO == "same" else D.VAL_HOME[fold], "proto": D.PROTO or "P2", "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
-           "loss": "cross-entropy, class weights from training fold", "modality_dropout": f"p={DROP_P} per modality, at most one dropped" if mdrop else "none",
+           "loss": "cross-entropy, classes balanced within each training home, absent classes masked" if D.PROTO in ("p3b", "p3c") else "cross-entropy, class weights from training fold",
+           "hub_permutation": D.PROTO == "p3c", "collapsed": collapsed(hist), "modality_dropout": f"p={DROP_P} per modality, at most one dropped" if mdrop else "none",
            "augmentation": "img: per-hub contrast ×U(0.6,1.4), brightness +U(-0.5,0.5) z, hub drop p=0.2" if aug else "none",
            "best_val_macro_f1": best, "history": hist, "train_sec": t_train, "data_prep_sec": t_data,
            "infer_ms_per_sample": t_inf, "device": torch.cuda.get_device_name() if DEV == "cuda" else DEV,
@@ -324,11 +402,17 @@ def select(model_id):
     import pandas as pd
     chosen = {}
     for k in range(D.N_FOLDS):
-        f1 = {}
+        f1, bad = {}, set()
         for hp in range(2):
             j = RES / "runs" / f"{model_id}@hp{hp}" / f"fold{k}.json"
             if j.exists():
-                f1[hp] = json.loads(j.read_text())["best_val_macro_f1"]
+                d = json.loads(j.read_text())
+                f1[hp] = d["best_val_macro_f1"]
+                if P3 and d["collapsed"]:
+                    bad.add(hp)
+        if bad and len(bad) < len(f1):   # çöken koşu, sağlam bir eşi varken seçilmez
+            print(f"{model_id} kat {k}: çöken HP {sorted(bad)} seçim dışı")
+            f1 = {h: v for h, v in f1.items() if h not in bad}
         if f1:
             chosen[k] = max(f1, key=f1.get)
     for sub, src in [("oof", "oof_hp"), ("val", "val_hp")]:
@@ -364,6 +448,40 @@ if __name__ == "__main__":
         dropped = (y.flatten(2).abs().amax(2) == 0)[:, [0, 1, 3, 4]].float().mean().item()
         assert 0.1 < dropped < 0.3, dropped
         print(f"aug-check ok (gizlenen kare oranı {dropped:.2f})")
+    elif r.cmd == "p3-check":   # düzeltmelerin öz-denetimi (eğitim yok)
+        home = np.array(["A"] * 100 + ["B"] * 100); y = np.r_[np.repeat([0, 1, 2], [20, 30, 50]), np.repeat([0, 1], [70, 30])]
+        w, ok = home_balance(home, y)
+        T = {"y": torch.from_numpy(y), "w": torch.from_numpy(w), "ok": torch.from_numpy(ok)}
+        # bilgisiz çıktı ile yalnız evi bilen en iyi çıktı aynı kaybı vermeli
+        z = torch.zeros(200, 3); base = loss_fn(z, T, None)
+        a = torch.zeros(2, 3, requires_grad=True); o = torch.optim.LBFGS([a], max_iter=50)
+        ix = torch.from_numpy((home == "B").astype(int))
+        def cl():
+            o.zero_grad(); l = loss_fn(a[ix], T, None); l.backward(); return l
+        o.step(cl)
+        assert abs(base - (np.log(3) + np.log(2)) / 2) < 1e-4 and abs(cl() - base) < 1e-4, (base, cl())
+        assert not ok[150, 2] and torch.isfinite(a.grad).all()
+        y2 = y.copy(); y2 = np.r_[y2, np.zeros(200, int), 2]; h2 = np.r_[home, np.repeat("B", 201)]   # B'de tek bir '2'
+        w2, ok2 = home_balance(h2, y2); T2 = {"y": torch.from_numpy(y2), "w": torch.from_numpy(w2), "ok": torch.from_numpy(ok2)}
+        g = torch.randn(401, 3, requires_grad=True); loss_fn(g, T2, None).backward()
+        assert w2[-1] == 0 and torch.isfinite(g.grad).all() and (g.grad[-1] == 0).all()
+        # hub karıştırma: hub kimliği taşıyan sahte girdide bütün modaliteler ve elle özellikler aynı sırayı almalı
+        B, k = 32, torch.arange(5.)
+        env = (k[:, None] * 10 + torch.arange(5.)).reshape(1, 1, 25).expand(B, 180, 25)
+        b = permute_hubs({"y": torch.zeros(B), "img": k.view(1, 5, 1, 1).expand(B, 5, 32, 32), "aud": k.view(1, 5, 1).expand(B, 5, 800),
+                          "aud_mask": k.view(1, 5).expand(B, 5), "env": env,
+                          "feat": torch.cat([k.repeat_interleave(19), (k[:, None] * 10 + torch.arange(5.)).flatten().repeat(4), k.repeat(4)])
+                          .expand(B, -1)}, ["img", "env", "aud"])
+        p = b["aud_mask"]
+        assert (p.sort(1)[0] == k).all() and not (p == k).all()
+        assert (b["img"][:, :, 3, 3] == p).all() and (b["aud"][:, :, 7] == p).all()
+        e = b["env"].view(B, 180, 5, 5)
+        assert (e[:, 0].div(10, rounding_mode="floor") == p[..., None]).all() and (e % 10 == torch.arange(5.)).all()
+        fi, fe, fa = b["feat"].split([95, 100, 20], 1)
+        assert (fi.view(B, 5, 19) == p[..., None]).all() and (fa.view(B, 4, 5) == p[:, None]).all() and (fe.view(B, 4, 25) == b["env"][:, :1]).all()
+        H = lambda *t: [{"train_loss": v} for v in t]
+        assert collapsed(H(.6, .46, .9, 1.0)) and not collapsed(H(.9, .5, .4, .42)) and collapsed(H(.5, float("nan")))
+        print("p3-check ok")
     elif r.cmd == "select":
         select(r.model)
     elif r.cmd == "all-folds":
