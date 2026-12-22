@@ -24,13 +24,18 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from data import PROTO  # noqa: E402  (G-39: "hist" → ses ve görüntü 30 dk geçmişle)
+
 N_CLASSES = 3
+HIST = PROTO == "hist"
 
 
 # ---------------------------------------------------------------- görüntü
 
 def mosaic(img, size=224):
     """[B, 5, 32, 32] → [B, 3, size, size]. 3×3 ızgara: yuva k → satır k//3, sütun k%3; son 4 hücre boş."""
+    if img.dim() == 5:   # G-39: [B, 3, 5, 32, 32] şimdiki kare / 30 dk ortalama / hareket → üç renk kanalı yerine
+        return torch.cat([mosaic(img[:, c], size)[:, :1] for c in range(3)], 1)
     B = img.shape[0]
     grid = img.new_zeros(B, 9, 32, 32)
     grid[:, :5] = img
@@ -131,7 +136,7 @@ def ts_encoder(name, c_in, L):
     pool = 4 if L > 400 else 1
     levels = math.ceil(math.log2((L + 1) / 2))   # alıcı alan 2^(levels+1) − 1 ≥ L
     return {"tcn": lambda: TCN(c_in, levels=levels),
-            "patchtst": lambda: PatchTST(c_in, L, patch=12 if L < 400 else 40),
+            "patchtst": lambda: PatchTST(c_in, L, patch=5 if L < 60 else 12 if L < 400 else 40),
             "tst": lambda: TST(c_in, L, pool=pool)}[name]()
 
 
@@ -142,12 +147,14 @@ def ts_input(batch, mod):
     ses [B,5,800] → [B,800,5] (+ hub maskesi her adıma yayılır) → [B,800,10]."""
     if mod == "env":
         return torch.cat([batch["env"], batch["env_mask"].float()], -1)
+    if HIST:   # [B, 30, 15] dakikalık özet + [B, 30, 5] maske → [B, 30, 20]
+        return torch.cat([batch["aud"], batch["aud_mask"].float()], -1)
     a = batch["aud"].transpose(1, 2)
     m = batch["aud_mask"].float()[:, None, :].expand_as(a)
     return torch.cat([a, m], -1)
 
 
-TS_SHAPE = {"env": (180, 50), "aud": (800, 10)}
+TS_SHAPE = {"env": (180, 50), "aud": (30, 20) if HIST else (800, 10)}
 
 
 class Encoder(nn.Module):
@@ -181,7 +188,7 @@ class Unimodal(nn.Module):
         return self.head(self.enc(batch)[0]), {}
 
 
-FEAT_DIM = {"img": 95, "env": 100, "aud": 20}   # data.features çıktısı
+FEAT_DIM = {"img": 115, "env": 100, "aud": 50} if HIST else {"img": 95, "env": 100, "aud": 20}   # data.features çıktısı
 
 
 class EarlyFusion(nn.Module):
@@ -265,6 +272,10 @@ if __name__ == "__main__":
     B = 4
     batch = {"img": torch.randn(B, 5, 32, 32), "env": torch.randn(B, 180, 25), "env_mask": torch.ones(B, 180, 25, dtype=torch.bool),
              "aud": torch.randn(B, 5, 800), "aud_mask": torch.ones(B, 5, dtype=torch.bool)}
+    if HIST:
+        batch |= {"img": torch.randn(B, 3, 5, 32, 32), "aud": torch.randn(B, 30, 15), "aud_mask": torch.ones(B, 30, 5, dtype=torch.bool)}
+        z = mosaic(batch["img"])
+        assert torch.equal(z[:, 2:], mosaic(batch["img"][:, 2])[:, :1]), "3. kanal hareket haritası olmalı"
     assert mosaic(batch["img"]).shape == (B, 3, 224, 224)
     for mod in ["env", "aud"]:
         for arch in ["tcn", "patchtst", "tst"]:
@@ -282,6 +293,6 @@ if __name__ == "__main__":
     g = Fusion(encs, "gated")(batch, drop=torch.tensor([[True, False, False]] * B))[1]["gate"]
     assert (g[:, 0] == 0).all() and torch.allclose(g.sum(1), torch.ones(B)), "düşen modalitenin ağırlığı 0, toplam 1"
     ef = EarlyFusion(["img", "env", "aud"])
-    out, _ = ef({"feat": torch.randn(B, 215)}, drop=torch.tensor([[False, True, False]] * B))
+    out, _ = ef({"feat": torch.randn(B, sum(FEAT_DIM.values()))}, drop=torch.tensor([[False, True, False]] * B))
     assert out.shape == (B, 3)
     print("ok")

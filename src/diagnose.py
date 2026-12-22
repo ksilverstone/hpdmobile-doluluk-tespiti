@@ -1,6 +1,7 @@
 """Teşhis (G-36): modeller yeni evde neden şans düzeyinde? Yalnız kayıtlı tahminleri okur, eğitim yapmaz.
 
     python src/diagnose.py <P2 klasörü> <DIAG_same klasörü> <DIAG_homenorm klasörü>
+    python src/diagnose.py --hist <P2 klasörü> <DIAG_hist klasörü>      (G-39: 30 dk geçmiş denemesi, karar kuralı)
 
 T1  Aynı ev      : model, tanıdığı evlerin sonraki günlerinde şansı ve "ev + saat" alışkanlığını geçiyor mu?
 T2  Ev ölçekleme : her evi kendi seviyesine göre ölçeklemek, aynı model × kat × HP'de skoru değiştiriyor mu?
@@ -98,6 +99,20 @@ def t3(p2):
     return pd.DataFrame(rows).sort_values("auc_ort", ascending=False)
 
 
+def hist_rule(T, ch):
+    """G-39 karar kuralı (koşudan önce yazıldı), yalnız doğrulama: önce HP'ler, sonra katlar ortalanır. Model başına geçer:
+    ortalama fark ≥ +0,03 · en az 4 katta pozitif · kat 3 (doğrulama evi H4, ötekiler H5) pozitif · skor ≥ rastgele + 0,05.
+    ch: kat başına doğrulama evinde rastgele tahminin Macro-F1'i."""
+    rows = []
+    for m, d in T.groupby("model"):
+        g = d.groupby("kat")[["val_P2", "val_ev", "val_fark", "test_P2", "test_ev"]].mean()
+        assert len(g) == D.N_FOLDS, f"{m}: eksik kat"
+        v = g["val_fark"]
+        rows.append({"model": m, **g.mean(), "artan_kat": int((v > 0).sum()), "H4_fark": v[3], "rastgele": np.mean(ch),
+                     "geçti": bool(v.mean() >= .03 and (v > 0).sum() >= 4 and v[3] > 0 and g["val_ev"].mean() >= np.mean(ch) + .05)})
+    return pd.DataFrame(rows)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         rng = np.random.default_rng(1)
@@ -105,7 +120,20 @@ if __name__ == "__main__":
         assert f1(y, y) == 1 and abs(chance(y) - 1 / 3) < 0.02
         m = pd.DataFrame({"home": ["H1"] * 4 + ["H2"] * 4, "hour": [0, 0, 1, 0] * 2, "y": [2, 2, 0, 2, 1, 1, 0, 1]})
         assert (habit(m, np.array([0, 1, 2, 4, 5, 6]), np.array([3, 7])) == [2, 1]).all()
+        T = pd.DataFrame([{"model": n, "hp": 0, "kat": k, "val_P2": .3, "val_ev": .3 + d, "val_fark": d, "test_P2": 0, "test_ev": 0}
+                          for n, ds in {"iyi": [.05, .05, .05, .02, -.01], "H4 düşer": [.1, .1, .1, -.01, .1], "az": [.01] * 5}.items()
+                          for k, d in enumerate(ds)])
+        assert hist_rule(T, [.27] * 5).set_index("model")["geçti"].to_dict() == {"H4 düşer": False, "az": False, "iyi": True}
+        assert not hist_rule(T, [.30] * 5)["geçti"].any()   # rastgeleye çok yakın skor geçemez
         print("diagnose --check ok"); sys.exit()
+    if sys.argv[1] == "--hist":   # G-39: 30 dk geçmiş denemesi, P2 ile aynı model × kat × HP'de eşleştirilmiş
+        p2, hi = map(Path, sys.argv[2:4])
+        meta = pd.read_parquet(D.PACK / "meta.parquet")
+        T = t2(p2, hi)
+        R = hist_rule(T, [chance(meta["y"][meta["home"] == D.VAL_HOME[k]].to_numpy()) for k in range(D.N_FOLDS)])
+        out = p2.parent / "DIAG"; out.mkdir(exist_ok=True)
+        T.to_csv(out / "hist_runs.csv", index=False, float_format="%.4f"); R.to_csv(out / "hist_rule.csv", index=False, float_format="%.4f")
+        print(R.to_string(index=False, float_format=lambda v: f"{v:.3f}")); sys.exit()
     p2, same, hn = map(Path, sys.argv[1:4])
     meta = pd.read_parquet(D.PACK / "meta.parquet")
     show = lambda T, **k: print(T.to_string(float_format=lambda v: f"{v:.3f}", **k))

@@ -299,7 +299,7 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
                          "pretrained": getattr(e.enc, "pretrained_name", "none (trained from scratch)"),
                          "frozen": not any(p.requires_grad for p in e.parameters()), "embedding_dim": e.dim,
                          "input": {"img": "5×32×32 → 3×3 mosaic 96×96 → 224×224×3", "env": "180 steps × (25 values + 25 masks)",
-                                   "aud": "800 steps × (5 values + 5 masks)"}[e.mod],
+                                   "aud": "800 steps × (5 values + 5 masks)"}[e.mod] + (" [30-min history, G-39]" if D.PROTO == "hist" and e.mod != "env" else ""),
                          "pooling": "timm default head pooling" if e.mod == "img" else "mean over time/tokens"} for e in enc],
            "model_id": rid, "mods": mods, "hp": hp, "lr": lr, "fold": fold, "seed": SEED + fold,
            "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": ep_samples,
