@@ -3,6 +3,8 @@
     python src/train.py img_vit_small --fold 0 --hp 0
     python src/train.py fuse_gated --mods img:vit_small,env:tcn,aud:patchtst --fold 0 --hp 0
     python src/train.py all-folds img_vit_small          # 5 kat × 2 HP, biteni atlar
+    PROTO=p3 python src/train.py all-folds img_vit_small # 5 kat × 4 LR (+ kenarda çıkan katta 1 ek LR), sonra seçim
+    PROTO=p3 python src/train.py lr-table                # LR arama tablosu (yalnız doğrulama)
     python src/train.py select img_vit_small             # her katta doğrulamada iyi olan HP → results/oof, results/val
 
 Model kimlikleri:
@@ -38,7 +40,8 @@ SEED = 42
 RES = E.RES
 CKPT = Path(os.environ.get("CKPT_DIR", D.ROOT / "checkpoints"))
 if D.PROTO:   # teşhis koşusu ana sonuçların (P2) ya da checkpoint'lerin üstüne yazamasın
-    assert RES.name == CKPT.name == f"DIAG_{D.PROTO}", f"RESULTS_DIR ve CKPT_DIR 'DIAG_{D.PROTO}' ile bitmeli"
+    want = "P3" if D.PROTO == "p3" else f"DIAG_{D.PROTO}"
+    assert RES.name == CKPT.name == want, f"RESULTS_DIR ve CKPT_DIR '{want}' ile bitmeli"
 DEV = os.environ.get("DEVICE") or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
 # İki makul ayar (R§3.2). Ön eğitimli görüntü kodlayıcıya küçük LR (öğrendiğini bozmasın), sıfırdan eğitilen
@@ -51,9 +54,16 @@ MAX_EPOCHS, PATIENCE = 15, 3
 #                  yani her koşuda LR sonuna kadar iner. Kullanılan model yine doğrulamada en iyi ölçümdeki modeldir.
 #   p3b = p3a + ev dengeli kayıp (home_balance): evi tanımak kayıpta hiçbir kazanç sağlamaz.
 #   p3c = p3b + hub karıştırma (permute_hubs): model "1 numaralı kutu şu odadadır" diye ezberleyemez.
-P3 = D.PROTO in ("p3a", "p3b", "p3c")
+P3 = D.PROTO in ("p3", "p3a", "p3b", "p3c")
 if P3:
     EPOCH_SAMPLES, MAX_EPOCHS, PATIENCE = 12_000, 20, 10**9
+# Öğrenme hızı araması (G-43, G-45): 4 temel değer (hp0–3) + kenar için 2 yedek (hp4 en küçük, hp5 en büyük).
+# hp0–1 P2 ve p3a ile aynı sırada kalır ki biten p3a koşuları yeniden kullanılabilsin.
+N_HP = 2
+if D.PROTO == "p3":
+    N_HP = 4
+    HP = {"pretrained": [{"lr": v} for v in (1e-4, 3e-4, 1e-5, 3e-5, 3e-6, 1e-3)],
+          "scratch": [{"lr": v} for v in (3e-4, 1e-3, 1e-4, 3e-3, 3e-5, 1e-2)]}
 DROP_P = 0.1             # modality dropout: her modalite örnek başına %10 olasılıkla düşer; aynı anda en fazla biri
 KEYS = {"img": ["img"], "env": ["env", "env_mask"], "aud": ["aud", "aud_mask"]}
 
@@ -235,6 +245,8 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     if log_f.exists() and not dry:
         print(f"atlandı (bitti): {tag} kat {fold}")
         return
+    # smoke da tahmin dosyası yazar: biten koşunun tahminlerini küçük alt kümeyle ezmesin
+    assert not (smoke and log_f.exists()), f"{tag} kat {fold} bitmiş; smoke'u geçici RESULTS_DIR ile çalıştır"
     torch.manual_seed(SEED + fold); np.random.seed(SEED + fold)
     # 'img:best' → bu katın iç doğrulamasında en iyi görüntü kodlayıcısı (E.best_encoder); log'a gerçek ad yazılır
     mods = [(m, E.best_encoder(m, fold) if a == "best" else a) for m, a in mods]
@@ -396,25 +408,64 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     return log
 
 
+def choose(model_id, k, need=0):
+    """k. dış katta iç doğrulama Macro-F1'i en yüksek HP (test sonucuna bakılmaz, R§2.3); hiç koşu yoksa None.
+    Yalnız bu katın kendi doğrulama evi kullanılır: katların ortalamasıyla seçilseydi, dört katta doğrulama evi olan H5
+    test evi olduğu kat 3'ün seçimine sızardı. need: ilk `need` HP'nin hepsi bitmiş olmalı."""
+    f1, bad = {}, set()
+    for hp in range(len(HP["scratch"])):
+        j = RES / "runs" / f"{model_id}@hp{hp}" / f"fold{k}.json"
+        if j.exists():
+            d = json.loads(j.read_text())
+            f1[hp] = d["best_val_macro_f1"]
+            if P3 and d["collapsed"]:
+                bad.add(hp)
+    assert set(range(need)) <= set(f1), f"{model_id} kat {k}: eksik HP {sorted(set(range(need)) - set(f1))}"
+    if bad and len(bad) < len(f1):   # çöken koşu, sağlam bir eşi varken seçilmez
+        print(f"{model_id} kat {k}: çöken HP {sorted(bad)} seçim dışı")
+        f1 = {h: v for h, v in f1.items() if h not in bad}
+    return max(f1, key=f1.get) if f1 else None
+
+
+def edge_hp(hp, group):
+    """Seçilen LR 4 temel değerin en küçüğüyse hp4'ü, en büyüğüyse hp5'i döndürür, değilse None (Tuning Playbook: en iyi
+    değer aralığın kenarındaysa aralık genişletilir). Bir kez genişletilir; hp4/hp5 seçilirse yeniden genişletilmez."""
+    lrs = [HP[group][h]["lr"] for h in range(4)]
+    return {lrs.index(min(lrs)): 4, lrs.index(max(lrs)): 5}.get(hp)
+
+
+def lr_table():
+    """Bütün P3 koşularının LR arama tablosu → lr_search.csv. Yalnız doğrulama sayıları; test skoru yazılmaz."""
+    import pandas as pd
+    R = []
+    for s in sorted((RES / "runs").glob("*.selected.json")):
+        ch, m = json.loads(s.read_text()), s.name.removesuffix(".selected.json")
+        for f in sorted((RES / "runs").glob(f"{m}@hp*/fold*.json")):
+            d = json.loads(f.read_text()); h = d["history"]
+            R.append({"model": m, "fold": d["fold"], "hp": d["hp"], "lr": d["lr"], "val_macro_f1": d["best_val_macro_f1"],
+                      "best_eval": max(h, key=lambda e: e["val_macro_f1"])["epoch"], "collapsed": d["collapsed"],
+                      "chosen": ch[str(d["fold"])] == d["hp"]})
+    T = pd.DataFrame(R)
+    T.to_csv(RES / "lr_search.csv", index=False, float_format="%.6g")
+    f = "{:.3f}".format
+    print("Doğrulama Macro-F1, LR başına kat ortalaması (yalnız bilgi; seçim her katta ayrı; boş kenar değerler eksik katlıdır):")
+    print(T.pivot_table(index="model", columns="lr", values="val_macro_f1").to_string(float_format=f, na_rep="-"))
+    print("\nHer katta seçilen LR:")
+    print(T[T["chosen"]].pivot(index="model", columns="fold", values="lr").to_string(float_format="{:.0e}".format))
+    print("\nSeçilen modellerin doğrulama Macro-F1'i:")
+    print(T[T["chosen"]].groupby("model")["val_macro_f1"].agg(["mean", "std"]).to_string(float_format=f))
+    print("\nÇöken koşular:", T[T["collapsed"]][["model", "fold", "lr"]].values.tolist() or "yok")
+
+
 def select(model_id):
     """Her dış katta iç doğrulama Macro-F1'i yüksek olan HP'yi seç (test sonucuna bakılmaz, R§2.3)
     → oof/<model_id>.csv ve val/<model_id>.csv. Robustness varyantları (~noA, ~noB) aynı seçimi izler."""
     import pandas as pd
     chosen = {}
     for k in range(D.N_FOLDS):
-        f1, bad = {}, set()
-        for hp in range(2):
-            j = RES / "runs" / f"{model_id}@hp{hp}" / f"fold{k}.json"
-            if j.exists():
-                d = json.loads(j.read_text())
-                f1[hp] = d["best_val_macro_f1"]
-                if P3 and d["collapsed"]:
-                    bad.add(hp)
-        if bad and len(bad) < len(f1):   # çöken koşu, sağlam bir eşi varken seçilmez
-            print(f"{model_id} kat {k}: çöken HP {sorted(bad)} seçim dışı")
-            f1 = {h: v for h, v in f1.items() if h not in bad}
-        if f1:
-            chosen[k] = max(f1, key=f1.get)
+        hp = choose(model_id, k, need=N_HP if D.PROTO == "p3" else 0)
+        if hp is not None:
+            chosen[k] = hp
     for sub, src in [("oof", "oof_hp"), ("val", "val_hp")]:
         suffixes = {f.name.split("@hp", 1)[1][1:].removesuffix(".csv") for f in (RES / src).glob(f"{model_id}@hp*.csv")}
         for suffix in sorted(suffixes):
@@ -423,7 +474,12 @@ def select(model_id):
                 f = RES / src / f"{model_id}@hp{hp}{suffix}.csv"
                 if f.exists():
                     d = pd.read_csv(f)
-                    parts.append(d[d["fold"] == k].assign(model_id=model_id + suffix))
+                    d = d[d["fold"] == k]
+                    if D.PROTO == "p3":   # tahmin dosyası, kaydı tutulan koşunun tam çıktısı mı?
+                        g = json.loads((RES / "runs" / f"{model_id}@hp{hp}" / f"fold{k}.json").read_text())
+                        n = g["n_test" if sub == "oof" else "n_val"]
+                        assert len(d) == n, f"{f.name} kat {k}: {len(d)} satır, {n} olmalı"
+                    parts.append(d.assign(model_id=model_id + suffix))
             if parts:
                 (RES / sub).mkdir(parents=True, exist_ok=True)
                 pd.concat(parts).to_csv(RES / sub / f"{model_id}{suffix}.csv", index=False, float_format="%.5f")
@@ -481,13 +537,27 @@ if __name__ == "__main__":
         assert (fi.view(B, 5, 19) == p[..., None]).all() and (fa.view(B, 4, 5) == p[:, None]).all() and (fe.view(B, 4, 25) == b["env"][:, :1]).all()
         H = lambda *t: [{"train_loss": v} for v in t]
         assert collapsed(H(.6, .46, .9, 1.0)) and not collapsed(H(.9, .5, .4, .42)) and collapsed(H(.5, float("nan")))
+        if D.PROTO == "p3":   # kenar kuralı: 4 temel değerin en küçüğü → hp4 (daha küçük), en büyüğü → hp5 (daha büyük)
+            for g, lo, hi in (("pretrained", 2, 1), ("scratch", 2, 3)):
+                v = [q["lr"] for q in HP[g]]
+                assert edge_hp(lo, g) == 4 and edge_hp(hi, g) == 5 and sum(edge_hp(h, g) is None for h in range(6)) == 4
+                assert v[4] == min(v) and v[5] == max(v) and sorted(v[:4])[0] == v[lo] and sorted(v[:4])[3] == v[hi]
         print("p3-check ok")
     elif r.cmd == "select":
         select(r.model)
     elif r.cmd == "all-folds":
+        mods = parse_mods(r.mods)
+        rid, group, fused = run_id(r.model, mods), spec(r.model, mods)[2], any(a for _, a in mods)
+        # görüntülü füzyonda iki LR grubu var; 4 değerin nasıl eşleneceği füzyon aşamasından önce kararlaştırılacak
+        assert not (D.PROTO == "p3" and fused), "P3 füzyon LR eşlemesi henüz tanımlı değil"
         for k in range(D.N_FOLDS):
-            for hp in range(2):
-                run(r.model, k, hp, parse_mods(r.mods))
-        select(run_id(r.model, parse_mods(r.mods)))
+            for hp in range(N_HP):
+                run(r.model, k, hp, mods)
+            if D.PROTO == "p3" and (e := edge_hp(choose(rid, k, need=N_HP), group)) is not None:
+                print(f"{rid} kat {k}: en iyi LR aralığın kenarında → {HP[group][e]['lr']:g} da deneniyor")
+                run(r.model, k, e, mods)
+        select(rid)
+    elif r.cmd == "lr-table":
+        lr_table()
     else:
         run(r.cmd, r.fold, r.hp, parse_mods(r.mods), smoke=r.smoke, overfit=r.overfit)

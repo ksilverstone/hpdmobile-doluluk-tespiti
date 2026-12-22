@@ -25,9 +25,10 @@ HIST = 30  # dakika: G-39 denemesinde ses ve görüntü geçmişi (ortam pencere
 #   same     : eğitim ve test AYNI evlerden, test her evin son %20'si → "model tanıdığı evde öğrenebiliyor mu?"
 #   homenorm : ana bölme, ama her ev kendi ortalama/std'siyle ölçeklenir (etiket kullanılmaz)
 #   hist     : ana bölme ve ölçek, ama ses ve görüntü de son 30 dk'yı görür (G-39, src/pack_hist.py)
+#   p3       : ana protokolün düzeltilmiş hali = p3a eğitim takvimi + 4 öğrenme hızı (G-45). Veri/bölme aynı.
 #   p3a/b/c  : eğitim düzeni düzeltmesi (G-42, src/train.py). Veri, bölme ve ölçek ana protokolle aynıdır.
 PROTO = os.environ.get("PROTO", "")
-assert PROTO in ("", "same", "homenorm", "hist", "p3a", "p3b", "p3c"), PROTO
+assert PROTO in ("", "same", "homenorm", "hist", "p3a", "p3b", "p3c", "p3"), PROTO
 
 
 def load(pack=PACK):
