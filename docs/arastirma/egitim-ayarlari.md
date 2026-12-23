@@ -20,7 +20,7 @@ kaynaklar:
 | Zaman serisi LR | TST resmî örnek komutları: 1e-3. PatchTST resmî varsayılan: 1e-4 (tahmin görevi) | {3e-4, 1e-3} | TST için uygun; PatchTST'nin 1e-4'ü denenmedi. TCN için birincil kaynak okunmadı |
 | Süre | Tuning Playbook: adım sayısını aramaya katma, sabit tut; en iyi noktayı sonradan seç. En iyi nokta hep ilk %10'daysa süre çok uzun, son %25'teyse uzat | ≤15 epoch, sabır 3 | P3: sabit 240 bin örnek, 20 ölçüm |
 | LR takvimi | Playbook: sabit olmayan bir takvim şart; doğrusal ya da kosinüs iniş | OneCycle, ama erken durdurma yarıda kesiyordu (G-41) | P3a'da sonuna kadar iniyor |
-| Aralık denetimi | Playbook: en iyi değer aralığın kenarındaysa aralık genişletilir | yapılmadı | aramada uygulanacak |
+| Aralık denetimi | Playbook: en iyi değer aralığın kenarındaysa aralık genişletilir | yapılmadı | P3'te uygulandı (G-46): bir adım genişletildi, 50 seçimin 10'u yine uçta |
 | Doğrulama | DomainBed: ayrı alanla seçim geçerli bir yöntem; eğitim alanlarından ayrılan doğrulama bazı veri setlerinde daha iyi çıkmış | tek ayrı ev | sınırlılık olarak yazılır |
 | BatchNorm | DomainBed ResNet-50'de BatchNorm katmanlarını donduruyor | dondurulmadı | aday, henüz denenmedi |
 
