@@ -585,6 +585,7 @@ if __name__ == "__main__":
                 assert v[4] == min(v) and v[5] == max(v) and sorted(v[:4])[0] == v[lo] and sorted(v[:4])[3] == v[hi]
             # füzyon (G-47): her parametre tam bir grupta ve doğru LR'de; toplu dayanıklılık tahmini tek tek tahminle aynı
             import tempfile
+            torch.manual_seed(0)
             RES, ms = Path(tempfile.mkdtemp()), [("env", "tcn"), ("aud", "patchtst")]
             for (mo, ar), h, v in zip(ms, (3, 0), (3e-3, 3e-4)):
                 (RES / "runs" / f"{mo}_{ar}@hp{h}").mkdir(parents=True)
@@ -598,13 +599,14 @@ if __name__ == "__main__":
                 G = param_groups(f, 0, fusion_lrs(ms, 2, 0))
                 assert sorted(id(p) for q in G for p in q["params"]) == sorted(id(p) for p in f.parameters())
                 assert {id(p) for p in G[0]["params"]} == {id(p) for p in f.encs[0].parameters()} and G[2]["lr"] == 1e-3
-                R = predict_drops(f, T, 4, [None, (0,), (1,)])
-                assert np.allclose(R[0][0], predict(f, T, 4)[0], atol=1e-5)
-                with torch.no_grad():
+                R = predict_drops(f, T, 6, [None, (0,), (1,)])
+                assert np.allclose(R[0][0], predict(f, T, 6)[0], atol=1e-5)
+                # karşılaştırma aynı sayı duyarlılığında (GPU'da bfloat16): tam duyarlıkla kıyas yuvarlama farkına takılır
+                with torch.no_grad(), torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
                     b = next(batches(T, torch.arange(6), 6))
                     d = torch.tensor([[True, False]] * 6, device=DEV)
                     assert np.allclose(R[1][0], f(b, drop=d)[0].float().softmax(1).cpu().numpy(), atol=1e-4)
-                assert not np.allclose(R[1][0], R[2][0])
+                assert not np.allclose(R[1][0], R[2][0], atol=1e-2)
             assert n_hp("fuse_gated-env+aud") == 2 and n_hp("fuse_early-img+env+aud") == n_hp("env_tcn") == 4
         print("p3-check ok")
     elif r.cmd == "select":
