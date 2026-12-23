@@ -5,6 +5,7 @@
     python src/train.py all-folds img_vit_small          # 5 kat × 2 HP, biteni atlar
     PROTO=p3 python src/train.py all-folds img_vit_small # 5 kat × 4 LR (+ kenarda çıkan katta 1 ek LR), sonra seçim
     PROTO=p3 python src/train.py lr-table                # LR arama tablosu (yalnız doğrulama)
+    PROTO=p3 python src/train.py all-folds fuse_gated --mods img:best,env:best,aud:best   # 5 kat × 2 ayar (G-47)
     python src/train.py select img_vit_small             # her katta doğrulamada iyi olan HP → results/oof, results/val
 
 Model kimlikleri:
@@ -65,6 +66,11 @@ if D.PROTO == "p3":
     HP = {"pretrained": [{"lr": v} for v in (1e-4, 3e-4, 1e-5, 3e-5, 3e-6, 1e-3)],
           "scratch": [{"lr": v} for v in (3e-4, 1e-3, 1e-4, 3e-3, 3e-5, 1e-2)]}
 DROP_P = 0.1             # modality dropout: her modalite örnek başına %10 olasılıkla düşer; aynı anda en fazla biri
+# P3 füzyonlarında LR (G-47): her kodlayıcı, o katta kendi tek modalite aramasında seçilen LR'yi miras alır; sıfırdan
+# başlayan birleşim katmanları (izdüşüm, dikkat, gate, başlık) 1e-3 ile başlar. Denenen iki ayar (R§3.2) hepsini birden
+# ölçekler: hp0 = ×1, hp1 = ×0,3. Neden: kodlayıcıların en iyi LR'si kattan kata 100 kat değişti (G-46); tek ortak LR
+# bir kodlayıcıyı hiç eğitmez ya da bozardı ve A1'de "modalite katkısı" ile "yanlış LR" birbirine karışırdı.
+FUSE_LR, FUSE_SCALE = 1e-3, (1.0, 0.3)
 KEYS = {"img": ["img"], "env": ["env", "env_mask"], "aud": ["aud", "aud_mask"]}
 
 
@@ -101,12 +107,32 @@ def spec(model_id, mods=()):
             "pretrained" if "img" in names else "scratch", not nodrop, names)
 
 
-def param_groups(model, hp):
+def n_hp(model_id):
+    """Kaç HP ayarının denenmesi zorunlu: P3'te kodlayıcılı füzyonlar 2 (FUSE_SCALE), diğerleri N_HP."""
+    fused = model_id.startswith("fuse_") and not model_id.startswith("fuse_early")
+    return len(FUSE_SCALE) if D.PROTO == "p3" and fused else N_HP
+
+
+def fusion_lrs(mods, fold, hp):
+    """P3 füzyonunun LR'leri: [her kodlayıcının bu katta tek modalite aramasında seçilen LR'si…, birleşim katmanları]
+    × FUSE_SCALE[hp]. Seçim yalnız bu katın iç doğrulamasından gelir (test sonucuna bakılmaz)."""
+    lrs = []
+    for mod, arch in mods:
+        h = json.loads((RES / "runs" / f"{mod}_{arch}.selected.json").read_text())[str(fold)]
+        lrs.append(json.loads((RES / "runs" / f"{mod}_{arch}@hp{h}" / f"fold{fold}.json").read_text())["lr"])
+    return [v * FUSE_SCALE[hp] for v in lrs + [FUSE_LR]]
+
+
+def param_groups(model, hp, lrs=None):
     """Optimizer parametre grupları. Görüntü içeren füzyonda iki grup (G-32): ön eğitimli görüntü kodlayıcısı
     HP["pretrained"][hp] ile, sıfırdan başlayan her şey (ortam/ses kodlayıcıları, izdüşüm, dikkat, gate, başlık)
     HP["scratch"][hp] ile. Tek LR olsaydı ortam/ses kodlayıcıları tek modalite eğitimlerinin 3–10 katı küçük LR ile
     eğitilirdi → füzyon, kendi kodlayıcılarından daha az eğitilmiş kodlayıcılarla kıyaslanırdı (A1 karışırdı)."""
     params = [p for p in model.parameters() if p.requires_grad]
+    if lrs:   # P3 füzyonu: kodlayıcı başına bir grup + birleşim katmanları (fusion_lrs sırası)
+        enc = [[p for p in e.parameters() if p.requires_grad] for e in model.encs]
+        ids = {id(p) for g in enc for p in g}
+        return [{"params": g, "lr": v} for g, v in zip(enc + [[p for p in params if id(p) not in ids]], lrs, strict=True)]
     if not isinstance(model, M.Fusion) or "img" not in model.mods:
         group = "pretrained" if isinstance(model, M.Unimodal) and model.enc.mod == "img" else "scratch"
         return [{"params": params, "lr": HP[group][hp]["lr"]}]
@@ -212,21 +238,32 @@ def batches(T, order, bs):
 
 
 @torch.no_grad()
-def predict(model, T, bs, drop=None):
-    """Olasılıklar (+ gated ise örnek başına gate [n, N]). drop = modalite sıraları, ör. (0,) ya da (0, 2) → o
-    modaliteler bütün örneklerde yok (R1 dayanıklılık testi)."""
+def predict_drops(model, T, bs, drops):
+    """Füzyon modelinin birden çok eksik modalite durumundaki tahminleri (R1): drops = [None, (0,), (0, 2), …].
+    predict'i her durum için ayrı çağırmakla aynı sonucu verir; kodlayıcılar batch başına bir kez çalışır."""
+    model.eval()
+    P, G = [[] for _ in drops], [[] for _ in drops]
+    for batch in batches(T, torch.arange(len(T["y"])), bs):
+        with torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
+            kw = {"outs": [e(batch) for e in model.encs]} if isinstance(model, M.Fusion) else {}
+            for j, drop in enumerate(drops):
+                d = torch.zeros(len(batch["y"]), len(model.mods), dtype=torch.bool, device=DEV)
+                d[:, list(drop or ())] = True
+                out, info = model(batch, drop=d if drop else None, **kw)
+                P[j].append(out.float().softmax(1).cpu())
+                if "gate" in info:
+                    G[j].append(info["gate"].float().cpu())
+    return [(torch.cat(p).numpy(), torch.cat(g).numpy() if g else None) for p, g in zip(P, G)]
+
+
+@torch.no_grad()
+def predict(model, T, bs):
+    """Olasılıklar (+ gated ise örnek başına gate [n, N]) ve ortalama kayıp."""
     model.eval()
     P, G, L = [], [], 0.0
     for batch in batches(T, torch.arange(len(T["y"])), bs):
         with torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
-            if isinstance(model, (M.Fusion, M.EarlyFusion)):
-                d = None
-                if drop:
-                    d = torch.zeros(len(batch["y"]), len(model.mods), dtype=torch.bool, device=DEV)
-                    d[:, list(drop)] = True
-                out, info = model(batch, drop=d)
-            else:
-                out, info = model(batch)
+            out, info = model(batch)
         L += F.cross_entropy(out.float(), batch["y"], reduction="sum").item()
         P.append(out.float().softmax(1).cpu())
         if "gate" in info:
@@ -278,8 +315,11 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     Tmon = {k: v[::3] for k, v in Tva.items()} if P3 and not dry else Tva
     model = build().to(DEV)
     bs = 64 if overfit else (128 if "img" in keys else 256)
-    groups = param_groups(model, hp)
-    if len(groups) > 1:   # görüntülü füzyon: ön eğitimli görüntü kodlayıcı küçük LR, geri kalan (sıfırdan) büyük LR
+    lrs = fusion_lrs(mods, fold, hp) if D.PROTO == "p3" and isinstance(model, M.Fusion) else None
+    groups = param_groups(model, hp, lrs)
+    if lrs:
+        lr = dict(zip([f"{m}:{a}" for m, a in mods] + ["fusion_layers"], lrs))
+    elif len(groups) > 1:   # görüntülü füzyon: ön eğitimli görüntü kodlayıcı küçük LR, geri kalan (sıfırdan) büyük LR
         lr = {"img_encoder": groups[0]["lr"], "rest": groups[1]["lr"]}
     opt = torch.optim.AdamW(groups, weight_decay=0.05)
     steps = max_ep * ((min(ep_samples, len(tr)) + bs - 1) // bs) + 1
@@ -378,10 +418,9 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     E.save_oof(tag, meta, te, pt, fold, sub="oof_hp", extra=gx(gt))
     if len(names) > 1:   # R1 dayanıklılık: testte bir (ya da iki) modalite tamamen yok
         from itertools import combinations
-        for n in range(1, len(names)):
-            for dm in combinations(range(len(names)), n):
-                p, g, _ = predict(model, Tte, bs * 2, drop=dm)
-                E.save_oof(f"{tag}~no-{'-'.join(names[i] for i in dm)}", meta, te, p, fold, sub="oof_hp", extra=gx(g))
+        dms = [dm for n in range(1, len(names)) for dm in combinations(range(len(names)), n)]
+        for dm, (p, g) in zip(dms, predict_drops(model, Tte, bs * 2, dms)):
+            E.save_oof(f"{tag}~no-{'-'.join(names[i] for i in dm)}", meta, te, p, fold, sub="oof_hp", extra=gx(g))
     tot, trn = M.n_params(model)
     enc = [model.enc] if hasattr(model, "enc") else list(getattr(model, "encs", []))
     log = {"encoders": [{"modality": e.mod, "arch": type(e.enc).__name__,
@@ -442,6 +481,8 @@ def lr_table():
         ch, m = json.loads(s.read_text()), s.name.removesuffix(".selected.json")
         for f in sorted((RES / "runs").glob(f"{m}@hp*/fold*.json")):
             d = json.loads(f.read_text()); h = d["history"]
+            if isinstance(d["lr"], dict):   # kodlayıcılı füzyon: LR'si miras (G-47), bu aramanın parçası değil
+                continue
             R.append({"model": m, "fold": d["fold"], "hp": d["hp"], "lr": d["lr"], "val_macro_f1": d["best_val_macro_f1"],
                       "best_eval": max(h, key=lambda e: e["val_macro_f1"])["epoch"], "collapsed": d["collapsed"],
                       "chosen": ch[str(d["fold"])] == d["hp"]})
@@ -463,7 +504,7 @@ def select(model_id):
     import pandas as pd
     chosen = {}
     for k in range(D.N_FOLDS):
-        hp = choose(model_id, k, need=N_HP if D.PROTO == "p3" else 0)
+        hp = choose(model_id, k, need=n_hp(model_id) if D.PROTO == "p3" else 0)
         if hp is not None:
             chosen[k] = hp
     for sub, src in [("oof", "oof_hp"), ("val", "val_hp")]:
@@ -542,18 +583,40 @@ if __name__ == "__main__":
                 v = [q["lr"] for q in HP[g]]
                 assert edge_hp(lo, g) == 4 and edge_hp(hi, g) == 5 and sum(edge_hp(h, g) is None for h in range(6)) == 4
                 assert v[4] == min(v) and v[5] == max(v) and sorted(v[:4])[0] == v[lo] and sorted(v[:4])[3] == v[hi]
+            # füzyon (G-47): her parametre tam bir grupta ve doğru LR'de; toplu dayanıklılık tahmini tek tek tahminle aynı
+            import tempfile
+            RES, ms = Path(tempfile.mkdtemp()), [("env", "tcn"), ("aud", "patchtst")]
+            for (mo, ar), h, v in zip(ms, (3, 0), (3e-3, 3e-4)):
+                (RES / "runs" / f"{mo}_{ar}@hp{h}").mkdir(parents=True)
+                (RES / "runs" / f"{mo}_{ar}.selected.json").write_text(json.dumps({"2": h}))
+                (RES / "runs" / f"{mo}_{ar}@hp{h}" / "fold2.json").write_text(json.dumps({"lr": v}))
+            assert np.allclose(fusion_lrs(ms, 2, 0), [3e-3, 3e-4, 1e-3]) and np.allclose(fusion_lrs(ms, 2, 1), [9e-4, 9e-5, 3e-4])
+            T = {"env": torch.randn(6, 180, 25), "env_mask": torch.ones(6, 180, 25, dtype=torch.bool),
+                 "aud": torch.randn(6, 5, 800), "aud_mask": torch.ones(6, 5, dtype=torch.bool), "y": torch.zeros(6).long()}
+            for kind in ("gated", "intermediate", "concat"):
+                f = M.Fusion(ms, kind).to(DEV).eval()
+                G = param_groups(f, 0, fusion_lrs(ms, 2, 0))
+                assert sorted(id(p) for q in G for p in q["params"]) == sorted(id(p) for p in f.parameters())
+                assert {id(p) for p in G[0]["params"]} == {id(p) for p in f.encs[0].parameters()} and G[2]["lr"] == 1e-3
+                R = predict_drops(f, T, 4, [None, (0,), (1,)])
+                assert np.allclose(R[0][0], predict(f, T, 4)[0], atol=1e-5)
+                with torch.no_grad():
+                    b = next(batches(T, torch.arange(6), 6))
+                    d = torch.tensor([[True, False]] * 6, device=DEV)
+                    assert np.allclose(R[1][0], f(b, drop=d)[0].float().softmax(1).cpu().numpy(), atol=1e-4)
+                assert not np.allclose(R[1][0], R[2][0])
+            assert n_hp("fuse_gated-env+aud") == 2 and n_hp("fuse_early-img+env+aud") == n_hp("env_tcn") == 4
         print("p3-check ok")
     elif r.cmd == "select":
         select(r.model)
     elif r.cmd == "all-folds":
         mods = parse_mods(r.mods)
         rid, group, fused = run_id(r.model, mods), spec(r.model, mods)[2], any(a for _, a in mods)
-        # görüntülü füzyonda iki LR grubu var; 4 değerin nasıl eşleneceği füzyon aşamasından önce kararlaştırılacak
-        assert not (D.PROTO == "p3" and fused), "P3 füzyon LR eşlemesi henüz tanımlı değil"
         for k in range(D.N_FOLDS):
-            for hp in range(N_HP):
+            for hp in range(n_hp(rid)):
                 run(r.model, k, hp, mods)
-            if D.PROTO == "p3" and (e := edge_hp(choose(rid, k, need=N_HP), group)) is not None:
+            # kenar kuralı yalnız LR araması yapan modellerde; füzyonda LR kodlayıcılardan miras
+            if D.PROTO == "p3" and not fused and (e := edge_hp(choose(rid, k, need=N_HP), group)) is not None:
                 print(f"{rid} kat {k}: en iyi LR aralığın kenarında → {HP[group][e]['lr']:g} da deneniyor")
                 run(r.model, k, e, mods)
         select(rid)

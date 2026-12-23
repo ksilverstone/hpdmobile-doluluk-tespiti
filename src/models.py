@@ -235,9 +235,11 @@ class Fusion(nn.Module):
             d_out = d
         self.head = nn.Sequential(nn.Dropout(0.2), nn.Linear(d_out, N_CLASSES))
 
-    def forward(self, batch, drop=None):
-        """drop: [B, N] bool — eğitimde modality dropout ya da dayanıklılık testinde düşürülen modalite (True = yok)."""
-        outs = [e(batch) for e in self.encs]
+    def forward(self, batch, drop=None, outs=None):
+        """drop: [B, N] bool — eğitimde modality dropout ya da dayanıklılık testinde düşürülen modalite (True = yok).
+        outs: hazır kodlayıcı çıktıları. Düşürme kodlayıcıdan sonra uygulandığı için dayanıklılık testinde (R1) pahalı
+        kodlayıcılar bir kez çalışır, yalnız birleşim katmanı her düşürme durumu için yinelenir."""
+        outs = [e(batch) for e in self.encs] if outs is None else outs
         B, N = outs[0][0].shape[0], len(outs)
         keep = torch.ones(B, N, device=outs[0][0].device) if drop is None else (~drop).float()
         h = torch.stack([p(e) for p, (e, _) in zip(self.proj, outs)], 1) * keep[..., None]      # [B, N, d]
