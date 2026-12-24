@@ -1,0 +1,21 @@
+bölüm,girdi,ort,fark,ga_alt,ga_ust,artan_kat
+saat+ortam (yalnız saate göre fark),"sıcaklık, ham",0.3197,-0.0655,-0.0860,-0.0464,0
+saat+ortam (yalnız saate göre fark),"sıcaklık, son 24 saate göre",0.4076,0.0224,-0.0001,0.0433,4
+saat+ortam (yalnız saate göre fark),"eCO2+TVOC, ham",0.3604,-0.0248,-0.0468,-0.0034,1
+saat+ortam (yalnız saate göre fark),"eCO2+TVOC, son 24 saate göre",0.3594,-0.0258,-0.0509,0.0004,2
+saat+ortam (yalnız saate göre fark),"nem, ham",0.3759,-0.0092,-0.0389,0.0190,1
+saat+ortam (yalnız saate göre fark),"nem, son 24 saate göre",0.3659,-0.0193,-0.0450,0.0061,2
+saat+ortam (yalnız saate göre fark),"ışık, ham",0.3604,-0.0248,-0.0418,-0.0070,1
+saat+ortam (yalnız saate göre fark),"ışık, son 24 saate göre",0.4034,0.0182,-0.0017,0.0372,3
+saat+ortam (yalnız saate göre fark),"ses+hareket, ham",0.4770,0.0918,0.0734,0.1081,5
+saat+ortam (yalnız saate göre fark),"ses+hareket, son 24 saate göre",0.4493,0.0641,0.0459,0.0798,5
+saat+ortam (yalnız saate göre fark),"ses+hareket+sıcaklık, ham",0.4193,0.0341,0.0140,0.0521,4
+saat+ortam (yalnız saate göre fark),"ses+hareket+sıcaklık, son 24 saate göre",0.4599,0.0747,0.0492,0.0974,5
+saat+ses+hareket'e ek bilgi,hafta sonu × gündüz,0.4763,0.0107,-0.0025,0.0228,4
+saat+ses+hareket'e ek bilgi,karesiz (karanlık),0.4521,-0.0135,-0.0208,-0.0063,1
+saat+ses+hareket'e ek bilgi,görüntü parlaklığı,0.4525,-0.0131,-0.0220,-0.0048,0
+saat+ses+hareket'e ek bilgi,nem,0.4303,-0.0353,-0.0492,-0.0209,1
+saat+ses+hareket'e ek bilgi,eCO2,0.3755,-0.0902,-0.1097,-0.0701,0
+saat+ses+hareket'e ek bilgi,TVOC,0.3773,-0.0884,-0.1021,-0.0742,0
+saat+ses+hareket'e ek bilgi,sıcaklık,0.4638,-0.0018,-0.0111,0.0064,3
+saat+ses+hareket'e ek bilgi,son etkinlikten beri süre,0.4400,-0.0257,-0.0343,-0.0178,2
