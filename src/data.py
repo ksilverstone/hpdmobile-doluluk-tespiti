@@ -27,8 +27,16 @@ HIST = 30  # dakika: G-39 denemesinde ses ve görüntü geçmişi (ortam pencere
 #   hist     : ana bölme ve ölçek, ama ses ve görüntü de son 30 dk'yı görür (G-39, src/pack_hist.py)
 #   p3       : ana protokolün düzeltilmiş hali = p3a eğitim takvimi + 4 öğrenme hızı (G-45). Veri/bölme aynı.
 #   p3a/b/c  : eğitim düzeni düzeltmesi (G-42, src/train.py). Veri, bölme ve ölçek ana protokolle aynıdır.
+#   p4a–d    : bağlam pilotu (G-51–G-53). Eğitim düzeni p3 ile aynı, yalnız GİRDİ değişir:
+#              p4a = p3 + günün saati · p4b = p4a + ses/görüntüde son 30 dk · p4c = p4a + ortam düzeltmesi · p4d = p4b + ortam düzeltmesi
 PROTO = os.environ.get("PROTO", "")
-assert PROTO in ("", "same", "homenorm", "hist", "p3a", "p3b", "p3c", "p3"), PROTO
+assert PROTO in ("", "same", "homenorm", "hist", "p3a", "p3b", "p3c", "p3", "p4a", "p4b", "p4c", "p4d"), PROTO
+P4 = PROTO.startswith("p4")
+HISTORY = PROTO in ("hist", "p4b", "p4d")    # ses ve görüntü son 30 dk'yı görür
+ENV_REL = PROTO in ("p4c", "p4d")            # ortam: evin son 24 saatine göre değer, gaz kanalları yok
+# env sütunları hub başına tvoc, temp, rh, light, co2eq. Gaz sensörleri (tvoc, co2eq) çoğu zaman tabanda takılı (G-52).
+ENV_KEEP = [k * 5 + j for k in range(5) for j in (1, 2, 3)] if ENV_REL else list(range(25))
+ENV_C = len(ENV_KEEP)
 
 
 def load(pack=PACK):
@@ -37,7 +45,9 @@ def load(pack=PACK):
     P = {k: np.load(pack / f"{k}.npy", mmap_mode="r") for k in
          ["img", "img_mask", "aud", "aud_mask", "env", "env_ts", "env_home"]}
     P["meta"] = pd.read_parquet(pack / "meta.parquet")
-    if PROTO == "hist":
+    if ENV_REL:
+        P["env_ref"] = np.load(pack / "env_ref.npy")
+    if HISTORY:
         P |= {k: np.load(pack / f"{k}.npy", mmap_mode="r") for k in ["img_hist", "img_hist_mask"]}
         P["aud_stat"] = np.load(pack / "aud_stat.npy")
         P["min_ts"] = P["meta"]["ts"].to_numpy().astype("datetime64[s]").astype("int64")
@@ -100,6 +110,24 @@ def aud_window(P, idx, L=HIST):
     return np.where(same[..., None], P["aud_stat"][j].reshape(len(idx), L, 15), np.nan)
 
 
+def env_relative(P, idx, x):
+    """Ortam değeri → (değer − evin son 24 saatinin ortalaması) / son 24 saatin std'si (p4c/d, G-52).
+    x [n, 25] ya da [n, L, 25]; pencerenin bütün adımları örneğin kendi anındaki 24 saat özetini kullanır.
+    Neden: 22 °C bir evde dolu, başka evde boş demek olabilir; evin kendi olağanına göre fark evler arasında taşınır.
+    Sabit formül, yalnız geçmişe bakar, etiket kullanmaz. 1 saatten az geçmiş varsa değer 'ölçüm yok' sayılır."""
+    ref = P["env_ref"][np.asarray(idx)]
+    mu, sd = (ref[:, j].reshape(len(ref), *[1] * (x.ndim - 2), ENV_C) for j in (0, 1))
+    return np.clip((x[..., ENV_KEEP] - mu) / np.maximum(sd, 1e-3), -10, 10)
+
+
+def hour_input(P, idx):
+    """Günün saati [n, 2]: 24 saatlik çember üzerinde (sin, cos). Böylece 23:59 ile 00:00 komşu olur.
+    Saat kullanım anında bilinir; etiketten ya da gelecekten bilgi taşımaz (G-50)."""
+    t = P["meta"]["ts"].iloc[np.asarray(idx)].dt
+    a = 2 * np.pi * (t.hour + t.minute / 60).to_numpy() / 24
+    return np.stack([np.sin(a), np.cos(a)], 1).astype("float32")
+
+
 def home_code(P, idx):
     """Örneklerin ev numarası: H1 → 0 … H6 → 5."""
     return P["meta"]["home"].to_numpy()[idx].astype(str).astype("U2").view("U1").reshape(-1, 2)[:, 1].astype(int) - 1
@@ -121,6 +149,8 @@ def norm_stats(P, tr):
     Büyük dizilerden seyreltilmiş örneklem (her 10. eğitim örneği) yeterli ve hızlı."""
     s = np.sort(tr[::10])
     e = P["env"][P["meta"]["row"].to_numpy()[s]].reshape(len(s), -1)        # [n, 25]
+    if ENV_REL:
+        e = env_relative(P, s, e)
     a = P["aud"][s].astype("float32"); am = P["aud_mask"][s]                 # [n, 5, 800]
     im = P["img"][s].astype("float32") / 255; imm = P["img_mask"][s]
     with np.errstate(all="ignore"), warnings.catch_warnings():  # tümüyle NaN kanal → beklenen uyarı
@@ -129,7 +159,7 @@ def norm_stats(P, tr):
               "aud_mu": np.array([a[am[:, k], k].mean() if am[:, k].any() else 0 for k in range(5)], "float32"),
               "aud_sd": np.array([a[am[:, k], k].std() if am[:, k].any() else 1 for k in range(5)], "float32"),
               "img_mu": float(im[imm].mean()), "img_sd": float(im[imm].std())}
-        if PROTO == "hist":
+        if HISTORY:
             u, h, hm = P["aud_stat"][s].reshape(len(s), 15), P["img_hist"][s].astype("float32"), P["img_hist_mask"][s]
             st |= {"aud_mu": np.nanmean(u, 0), "aud_sd": np.maximum(np.nanstd(u, 0), 1e-3),
                    "mot_mu": float(h[:, 1][hm[:, 1]].mean()), "mot_sd": float(h[:, 1][hm[:, 1]].std())}
@@ -149,7 +179,7 @@ def inputs(P, idx, st):
     s = lambda k, shape: np.asarray(st[k], "float32").reshape(shape)
     img_m = P["img_mask"][idx]
     img = (P["img"][idx].astype("float32") / 255 - s("img_mu", (-1, 1, 1, 1))) / s("img_sd", (-1, 1, 1, 1)) * img_m[..., None, None]
-    if PROTO == "hist":   # görüntü [n, 3, 5, 32, 32]: şimdiki kare, 30 dk ortalama kare, hareket; ses [n, 30, 15]
+    if HISTORY:   # görüntü [n, 3, 5, 32, 32]: şimdiki kare, 30 dk ortalama kare, hareket; ses [n, 30, 15]
         h, hm = P["img_hist"][idx].astype("float32"), P["img_hist_mask"][idx][..., None, None]
         mean = (h[:, 0] / 255 - st["img_mu"]) / st["img_sd"] * hm[:, 0]
         mot = np.clip((h[:, 1] - st["mot_mu"]) / st["mot_sd"], -10, 10) * hm[:, 1]
@@ -161,9 +191,11 @@ def inputs(P, idx, st):
         aud_m = P["aud_mask"][idx]
         aud = np.clip((P["aud"][idx].astype("float32") - s("aud_mu", (-1, 5, 1))) / np.maximum(s("aud_sd", (-1, 5, 1)), 1e-3), -10, 10) * aud_m[..., None]
     e, e_m = env_window(P, P["meta"]["row"].to_numpy()[idx])
+    if ENV_REL:
+        e = env_relative(P, idx, e); e_m = ~np.isnan(e)
     # ±10'a kırpma: eğitimde neredeyse sabit bir kanal (ör. 400 ppm'de takılı eCO2) başka evde oynarsa z-skoru
     # yüz binlere çıkıp float16'yı taşırıyordu (inf → NaN kayıp). 10 std zaten "aşırı uç" demek; bilgi kaybı yok.
-    env = np.clip(np.nan_to_num((e - s("env_mu", (-1, 1, 25))) / s("env_sd", (-1, 1, 25))), -10, 10)
+    env = np.clip(np.nan_to_num((e - s("env_mu", (-1, 1, ENV_C))) / s("env_sd", (-1, 1, ENV_C))), -10, 10)
     return {"img": img, "img_mask": img_m, "aud": aud, "aud_mask": aud_m, "env": env.astype("float32"), "env_mask": e_m,
             "y": P["meta"]["y"].to_numpy()[idx]}
 
@@ -178,7 +210,7 @@ def features(P, idx, st, chunk=20000):
         X = inputs(P, idx[a:a + chunk], st)
         im, m = X["img"], X["img_mask"].astype("float32")
         extra = []
-        if PROTO == "hist":   # ek: ortalama kare ve hareket haritasının hub başına ortalama/std'si → 5 × 4 = 20
+        if HISTORY:   # ek: ortalama kare ve hareket haritasının hub başına ortalama/std'si → 5 × 4 = 20
             extra = [f(im[:, 1:], (3, 4)).reshape(len(im), -1) for f in (np.mean, np.std)]
             im = im[:, 0]
         small = im.reshape(len(im), 5, 4, 8, 4, 8).mean((3, 5)).reshape(len(im), 5, 16)
@@ -193,7 +225,7 @@ def features(P, idx, st, chunk=20000):
             sd = np.nan_to_num(np.nanstd(np.where(em, e, np.nan), 1))
         out["env"].append(np.concatenate([e[:, -1], e[:, -1] - e_first, sd, em[:, -1].astype("float32")], 1))
         au, am = X["aud"], X["aud_mask"].astype("float32")
-        if PROTO == "hist":   # şimdiki dakika, 30 dk ortalaması, 30 dk en yükseği (15'er), şimdiki maske → 50
+        if HISTORY:   # şimdiki dakika, 30 dk ortalaması, 30 dk en yükseği (15'er), şimdiki maske → 50
             out["aud"].append(np.concatenate([au[:, -1], au.mean(1), au.max(1), am[:, -1]], 1))
             continue
         out["aud"].append(np.concatenate([au.mean(2), au.std(2), au.max(2), am], 1))
@@ -217,20 +249,30 @@ if __name__ == "__main__":
     tr, va, te = split(m, 0)
     st = fit_norm(P, tr)
     X = inputs(P, tr[:512], st)
-    assert X["img"].shape == (512, 5, 32, 32) and X["env"].shape == (512, ENV_LEN, 25) and \
-        X["aud"].shape == (512, 5, 800) if PROTO != "hist" else X["img"].shape == (512, 3, 5, 32, 32) and X["aud"].shape == (512, HIST, 15)
+    assert X["img"].shape == (512, 5, 32, 32) and X["env"].shape == (512, ENV_LEN, ENV_C) and \
+        X["aud"].shape == (512, 5, 800) if not HISTORY else X["img"].shape == (512, 3, 5, 32, 32) and X["aud"].shape == (512, HIST, 15)
     assert abs(float(X["env"][X["env_mask"]].mean())) < 1.0          # eğitimde ≈ z-skoru
     assert np.abs(X["env"]).max() <= 10 and np.abs(X["aud"]).max() <= 10   # float16'ya sığar
     # Ortam penceresi yalnız geçmişe bakar ve ev/gün sınırını aşmaz: her evin ilk örneğinde geçmiş boş olmalı
     first = m.groupby("home").head(1).index.to_numpy()
     _, em = env_window(P, m["row"].to_numpy()[first])
     assert not em[:, :-1].any()
-    if PROTO == "hist":   # ses geçmişi de aynı kural: evin ilk dakikasında yalnız şimdiki dakika dolu olabilir
+    if HISTORY:   # ses geçmişi de aynı kural: evin ilk dakikasında yalnız şimdiki dakika dolu olabilir
         assert np.isnan(aud_window(P, first)[:, :-1]).all()
         assert np.array_equal(aud_window(P, first + 29)[:, 0], P["aud_stat"][first].reshape(-1, 15), equal_nan=True)
     F = features(P, tr[:512], st)
-    assert F["img"].shape[1] == (115 if PROTO == "hist" else 95) and F["env"].shape[1] == 100 and F["aud"].shape[1] == (50 if PROTO == "hist" else 20)
+    assert F["img"].shape[1] == (115 if HISTORY else 95) and F["env"].shape[1] == 4 * ENV_C and F["aud"].shape[1] == (50 if HISTORY else 20)
     assert all(np.isfinite(v).all() for v in F.values())
+    if P4:
+        h = hour_input(P, np.arange(len(m)))
+        assert h.shape == (len(m), 2) and np.allclose((h ** 2).sum(1), 1)
+        back = np.arctan2(h[:, 0], h[:, 1]) * 12 / np.pi + 1e-3       # açıdan saate geri dönüş
+        assert (np.floor(back) % 24 == m["hour"]).all()
+    if ENV_REL:   # pencerenin son adımı = tanımı elle uygulayan hesap; ilk dakikalarda (< 1 sa geçmiş) ölçüm yok sayılır
+        assert not X["env_mask"][0].any()
+        w, _ = env_window(P, m["row"].to_numpy()[tr[:512]])
+        r = env_relative(P, tr[:512], w)
+        assert np.array_equal(~np.isnan(r), X["env_mask"]) and np.nanmax(np.abs(r)) <= 10
     if PROTO == "homenorm":   # test evinin sensörleri de artık kendi içinde z-skoru
         X = inputs(P, te[::50], st)
         assert abs(float(X["env"][X["env_mask"]].mean())) < 0.3

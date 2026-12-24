@@ -1,4 +1,4 @@
-"""30 dakikalık geçmiş özetleri (G-39 ek denemesi, PROTO=hist). Colab'da bir kez çalışır, mevcut paketten üretilir.
+"""30 dakikalık geçmiş özetleri (G-39 ek denemesi, PROTO=hist; G-53 pilotu, PROTO=p4b–d). Colab'da bir kez çalışır, mevcut paketten üretilir.
 
 Neden: ses ve görüntü modelleri tek bir 10 sn'lik anı görüyordu; biri evdeyken o an karede görünme payı ev başına %8–31
 (G-38). Ortam modeli zaten 30 dk geçmiş görüyor; burada ses ve görüntüye de aynı uzunlukta geçmiş verilir.
@@ -8,6 +8,7 @@ Neden: ses ve görüntü modelleri tek bir 10 sn'lik anı görüyordu; biri evde
                                                 1: hareket haritası = ardışık dakikalar arası |kare farkı| ortalaması
     img_hist_mask  [N, 2, 5] bool               pencerede en az bir geçerli kare / kare çifti var mı
     aud_stat.npy   [N, 5, 3] float32            dakikanın log1p ses zarfı: ortalama, std, maksimum (ölçüm yok = NaN)
+    env_ref.npy    [N, 2, 15] float32           evin son 24 saatinin ortalaması ve std'si; 5 hub × sıcaklık, nem, ışık (G-52)
 Yalnız geçmiş ve şimdiki dakika kullanılır; pencere başka eve ya da gün atlamasına taşmaz.
 
     python src/pack_hist.py            üretir + denetler          (PACK_DIR ile başka klasör)
@@ -40,6 +41,20 @@ def roll(x, m):
     return c / np.maximum(n, 1)[:, None, None], n > 0
 
 
+def env_reference(pack, meta):
+    """Her örnek için (t − 24 sa, t] aralığının kanal ortalaması ve std'si. En az 1 saatlik (360 × 10 sn) ölçüm ister."""
+    env, ts, home = (np.load(pack / f"{k}.npy", mmap_mode="r") for k in ("env", "env_ts", "env_home"))
+    row, out = meta["row"].to_numpy(), np.full((len(meta), 2, 15), np.nan, "float32")
+    keep = [k * 5 + j for k in range(5) for j in (1, 2, 3)]
+    for h in np.unique(home):
+        r = np.flatnonzero(home == h)
+        d = pd.DataFrame(env[r].reshape(len(r), -1)[:, keep].astype("float64"), index=pd.to_datetime(ts[r], unit="s"))
+        w, me = d.rolling("24h", min_periods=360), np.flatnonzero(home[row] == h)
+        at = np.searchsorted(r, row[me])
+        out[me, 0], out[me, 1] = w.mean().to_numpy()[at], w.std(ddof=0).to_numpy()[at]
+    np.save(pack / "env_ref.npy", out)
+
+
 def build(pack):
     P = {k: np.load(pack / f"{k}.npy", mmap_mode="r") for k in ["img", "img_mask", "aud", "aud_mask"]}
     meta = pd.read_parquet(pack / "meta.parquet")
@@ -60,6 +75,7 @@ def build(pack):
         stat[a:a + 5000] = np.where(P["aud_mask"][a:a + 5000][..., None], s, np.nan)
     out.flush()
     np.save(pack / "img_hist_mask.npy", mask); np.save(pack / "aud_stat.npy", stat)
+    env_reference(pack, meta)
 
 
 def check(pack, n=60):
@@ -78,6 +94,18 @@ def check(pack, n=60):
                 assert P["img_hist_mask"][i, c, k] == bool(v), (i, c, k)
                 ref = np.mean(v, 0) if v else np.zeros((32, 32))
                 assert np.allclose(P["img_hist"][i, c, k], ref, atol=0.13), (i, c, k)   # float16 adımı 128–255'te 0,125
+    env, ets, eh = (np.load(pack / f"{k}.npy", mmap_mode="r") for k in ("env", "env_ts", "env_home"))
+    ref, row = np.load(pack / "env_ref.npy"), meta["row"].to_numpy()
+    for i in np.r_[first, first + 5, first + 59, np.random.default_rng(1).integers(0, len(meta), n)]:
+        r = row[i]; a = max(0, r - 8640); j = np.arange(a, r + 1)
+        j = j[(eh[j] == eh[r]) & (ets[j] > ets[r] - 86400)]
+        x = env[j].reshape(len(j), 5, 5)[:, :, 1:4].reshape(len(j), 15).astype("float64")
+        for c in range(15):
+            v = x[~np.isnan(x[:, c]), c]
+            if len(v) < 360:
+                assert np.isnan(ref[i, :, c]).all(), (i, c)
+            else:
+                assert np.allclose(ref[i, :, c], [v.mean(), v.std()], rtol=1e-3, atol=2e-3), (i, c, ref[i, :, c], v.mean(), v.std())
     print(f"pack_hist ok — {len(meta):,} satır, hareket ölçülen yuva %{100 * P['img_hist_mask'][:, 1].mean():.0f}")
 
 

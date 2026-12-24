@@ -24,10 +24,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from data import PROTO  # noqa: E402  (G-39: "hist" → ses ve görüntü 30 dk geçmişle)
+from data import ENV_C, HISTORY as HIST, P4  # noqa: E402  (hangi girdi biçimi: src/data.py PROTO listesi)
 
 N_CLASSES = 3
-HIST = PROTO == "hist"
 
 
 # ---------------------------------------------------------------- görüntü
@@ -154,7 +153,7 @@ def ts_input(batch, mod):
     return torch.cat([a, m], -1)
 
 
-TS_SHAPE = {"env": (180, 50), "aud": (30, 20) if HIST else (800, 10)}
+TS_SHAPE = {"env": (180, 2 * ENV_C), "aud": (30, 20) if HIST else (800, 10)}
 
 
 class Encoder(nn.Module):
@@ -178,17 +177,44 @@ class Encoder(nn.Module):
 
 # ---------------------------------------------------------------- modeller
 
+class HourHead(nn.Module):
+    """P4 sınıflandırıcı başlığı: gömme ⊕ saat gömmesi → 3 sınıf. Saat (sin, cos) önce 64'lük küçük bir katmandan geçer.
+    Neden doğrudan (sin, cos) → 3 değil: (1) iki sayı tek tepeli bir gün eğrisi çizebilir, sabah+akşam deseni çizemez;
+    (2) iki ağırlık küçük LR ile (1e-4) birkaç bin adımda yeterince büyüyemez, saat fiilen kullanılmazdı (p4-check ölçer).
+    Saat düşürülmez (modality dropout ve eksik modalite testleri yalnız sensörlere uygulanır)."""
+
+    def __init__(self, d, h=64):
+        super().__init__()
+        self.hour, self.drop, self.out = nn.Sequential(nn.Linear(2, h), nn.GELU()), nn.Dropout(0.2), nn.Linear(d + h, N_CLASSES)
+
+    def forward(self, z, batch):
+        return self.out(torch.cat([self.drop(z), self.hour(batch["hour"])], -1))
+
+
+class PlainHead(nn.Sequential):
+    """Saatsiz başlık (P2/P3): Dropout + doğrusal katman."""
+
+    def __init__(self, d):
+        super().__init__(nn.Dropout(0.2), nn.Linear(d, N_CLASSES))
+
+    def forward(self, z, batch):
+        return super().forward(z)
+
+
+Head = HourHead if P4 else PlainHead
+
+
 class Unimodal(nn.Module):
     def __init__(self, mod, arch, freeze=False):
         super().__init__()
         self.enc = Encoder(mod, arch, freeze)
-        self.head = nn.Sequential(nn.Dropout(0.2), nn.Linear(self.enc.dim, N_CLASSES))
+        self.head = Head(self.enc.dim)
 
     def forward(self, batch):
-        return self.head(self.enc(batch)[0]), {}
+        return self.head(self.enc(batch)[0], batch), {}
 
 
-FEAT_DIM = {"img": 115, "env": 100, "aud": 50} if HIST else {"img": 95, "env": 100, "aud": 20}   # data.features çıktısı
+FEAT_DIM = {"img": 115 if HIST else 95, "env": 4 * ENV_C, "aud": 50 if HIST else 20}   # data.features çıktısı
 
 
 class EarlyFusion(nn.Module):
@@ -198,7 +224,7 @@ class EarlyFusion(nn.Module):
     def __init__(self, mods, d=256):
         super().__init__()
         self.mods = list(mods)
-        self.net = nn.Sequential(nn.Linear(sum(FEAT_DIM[m] for m in mods), d), nn.GELU(), nn.Dropout(0.2),
+        self.net = nn.Sequential(nn.Linear(sum(FEAT_DIM[m] for m in mods) + 2 * P4, d), nn.GELU(), nn.Dropout(0.2),
                                  nn.Linear(d, d), nn.GELU(), nn.Dropout(0.2), nn.Linear(d, N_CLASSES))
 
     def forward(self, batch, drop=None):
@@ -206,6 +232,8 @@ class EarlyFusion(nn.Module):
         if drop is not None:
             keep = torch.cat([(~drop[:, i:i + 1]).float().expand(-1, FEAT_DIM[m]) for i, m in enumerate(self.mods)], 1)
             x = x * keep
+        if P4:   # saat modalite değildir, düşürülmez
+            x = torch.cat([x, batch["hour"]], 1)
         return self.net(x), {}
 
 
@@ -233,7 +261,7 @@ class Fusion(nn.Module):
         else:
             self.gate = nn.Linear(N * d, N * d)
             d_out = d
-        self.head = nn.Sequential(nn.Dropout(0.2), nn.Linear(d_out, N_CLASSES))
+        self.head = Head(d_out)
 
     def forward(self, batch, drop=None, outs=None):
         """drop: [B, N] bool — eğitimde modality dropout ya da dayanıklılık testinde düşürülen modalite (True = yok).
@@ -262,7 +290,7 @@ class Fusion(nn.Module):
             w = torch.softmax(logit.float(), 1).to(h.dtype)                                    # [B, N, d]
             z = (w * h).sum(1)
             info["gate"] = w.mean(2)           # örnek başına modalite ağırlığı [B, N] (rapor: dağılım, ≥5 örnek)
-        return self.head(z), info
+        return self.head(z, batch), info
 
 
 def n_params(m):
@@ -272,7 +300,7 @@ def n_params(m):
 if __name__ == "__main__":
     # öz-test (CPU, ön eğitimsiz zaman serisi modelleri): şekiller ve maske/dropout yolu
     B = 4
-    batch = {"img": torch.randn(B, 5, 32, 32), "env": torch.randn(B, 180, 25), "env_mask": torch.ones(B, 180, 25, dtype=torch.bool),
+    batch = {"img": torch.randn(B, 5, 32, 32), "hour": torch.randn(B, 2), "env": torch.randn(B, 180, ENV_C), "env_mask": torch.ones(B, 180, ENV_C, dtype=torch.bool),
              "aud": torch.randn(B, 5, 800), "aud_mask": torch.ones(B, 5, dtype=torch.bool)}
     if HIST:
         batch |= {"img": torch.randn(B, 3, 5, 32, 32), "aud": torch.randn(B, 30, 15), "aud_mask": torch.ones(B, 30, 5, dtype=torch.bool)}
@@ -295,6 +323,6 @@ if __name__ == "__main__":
     g = Fusion(encs, "gated")(batch, drop=torch.tensor([[True, False, False]] * B))[1]["gate"]
     assert (g[:, 0] == 0).all() and torch.allclose(g.sum(1), torch.ones(B)), "düşen modalitenin ağırlığı 0, toplam 1"
     ef = EarlyFusion(["img", "env", "aud"])
-    out, _ = ef({"feat": torch.randn(B, sum(FEAT_DIM.values()))}, drop=torch.tensor([[False, True, False]] * B))
+    out, _ = ef({"hour": batch["hour"], "feat": torch.randn(B, sum(FEAT_DIM.values()))}, drop=torch.tensor([[False, True, False]] * B))
     assert out.shape == (B, 3)
     print("ok")

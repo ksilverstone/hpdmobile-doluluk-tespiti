@@ -3,6 +3,7 @@
     python src/diagnose.py <P2 klasörü> <DIAG_same klasörü> <DIAG_homenorm klasörü>
     python src/diagnose.py --hist <P2 klasörü> <DIAG_hist klasörü>      (G-39: 30 dk geçmiş denemesi, karar kuralı)
     python src/diagnose.py --p3 <results klasörü>                       (G-42: eğitim düzeni düzeltmesi, karar kuralı)
+    python src/diagnose.py --p4 <results klasörü> <kol>                 (G-53: bağlam pilotu; çıkış kodu 0 geçti, 3 geçmedi)
 
 T1  Aynı ev      : model, tanıdığı evlerin sonraki günlerinde şansı ve "ev + saat" alışkanlığını geçiyor mu?
 T2  Ev ölçekleme : her evi kendi seviyesine göre ölçeklemek, aynı model × kat × HP'de skoru değiştiriyor mu?
@@ -117,12 +118,12 @@ def hist_rule(T, ch):
 P3_MODELS = ["img_resnet50", "env_tcn", "aud_patchtst", "fuse_early-img+env+aud"]
 
 
-def p3_table(res):
-    """Denemenin bütün koşuları: kol × model × HP × kat. val_best = seçilen modelin skoru (protokolün kullandığı model),
+def p3_table(res, arms=None):
+    """arms: {kol: klasör}; boşsa G-42 kolları. Denemenin bütün koşuları: kol × model × HP × kat. val_best = seçilen modelin skoru (protokolün kullandığı model),
     val_late = son 10 ölçümün ortalaması (seçim yok, bu yüzden 'en iyiyi seçme' şansından etkilenmez)."""
     rows = []
-    for arm in ("p3a", "p3b", "p3c"):
-        for f in sorted((res / f"DIAG_{arm}" / "runs").glob("*@hp*/fold*.json")):
+    for arm, folder in (arms or {a: f"DIAG_{a}" for a in ("p3a", "p3b", "p3c")}).items():
+        for f in sorted((res / folder / "runs").glob("*@hp*/fold*.json")):
             d = json.loads(f.read_text()); v = [h["val_macro_f1"] for h in d["history"]]
             rows.append({"kol": arm, "model": d["model_id"], "hp": d["hp"], "kat": d["fold"], "val_best": d["best_val_macro_f1"],
                          "val_late": np.mean(v[-10:]), "best_olcum": int(np.argmax(v)), "coktu": d["collapsed"]})
@@ -143,7 +144,47 @@ def p3_rule(T, old, new):
     return r, per
 
 
+# G-53 pilot kuralları (koşudan önce yazıldı), yalnız doğrulama: kol → (karşılaştırıldığı kol, modeller, en az ortalama
+# fark, en az kaç modelde pozitif, H4 katında pozitif olma şartı)
+P4_RULES = {"p4a": ("p3", P3_MODELS, .03, 3, True), "p4b": ("p4a", ["img_resnet50", "aud_patchtst", P3_MODELS[3]], .01, 2, False),
+            "p4c": ("p4a", ["env_tcn", P3_MODELS[3]], .02, 2, False), "p4d": ("p4b", ["env_tcn", P3_MODELS[3]], .02, 2, False)}
+
+
+def p4_table(res):
+    """P3 (aynı LR'ler: hp0–1) ve P4 kollarının koşuları. Ortam TCN'nin girdisi p4a ve p4b'de aynı olduğu için p4b'de
+    yeniden eğitilmez; p4d ile karşılaştırılabilsin diye p4a satırları p4b'ye kopyalanır."""
+    T = p3_table(res, {"p3": "P3", **{a: f"DIAG_{a}" for a in P4_RULES}})
+    T = T[T["model"].isin(P3_MODELS) & T["hp"].isin([0, 1])]
+    e = T[(T["kol"] == "p4a") & (T["model"] == "env_tcn")]
+    return pd.concat([T, e.assign(kol="p4b")], ignore_index=True)
+
+
+def p4_rule(T, new):
+    """Kural: aynı model × LR × kat eşleştirilir; önce LR ve kat, sonra modeller ortalanır. Eksik koşu varsa hata verir."""
+    old, models, gain, n_up, need_h4 = P4_RULES[new]
+    P = T[T["model"].isin(models) & T["kol"].isin([old, new])].pivot(index=["model", "hp", "kat"], columns="kol", values=["val_best", "val_late"])
+    assert len(P) == len(models) * 2 * D.N_FOLDS and P.notna().all().all(), f"{old} → {new}: eksik koşu"
+    b, l = (P[v][new] - P[v][old] for v in ("val_best", "val_late"))
+    per = b.groupby("model").mean()
+    h4 = b[b.index.get_level_values("kat") == 3].groupby("model").mean().mean()     # doğrulama evi H4 olan kat
+    ok = per.mean() >= gain and (per > 0).sum() >= n_up and (h4 > 0 or not need_h4)
+    return {"karşılaştırma": f"{old} → {new}", "ort_fark": per.mean(), "gereken": gain, "artan_model": int((per > 0).sum()),
+            "gereken_model": n_up, "H4_fark": h4, "late_fark": l.groupby("model").mean().mean(), "geçti": bool(ok)}, per
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--p4":
+        res, new = Path(sys.argv[2]), sys.argv[3]
+        T = p4_table(res); r, per = p4_rule(T, new)
+        out = res / "DIAG"; out.mkdir(exist_ok=True); f = lambda v: f"{v:.3f}"
+        T.to_csv(out / "p4_runs.csv", index=False, float_format="%.4f")
+        pd.DataFrame([r]).to_csv(out / f"p4_rule_{new}.csv", index=False, float_format="%.4f")
+        print("Doğrulama Macro-F1, LR ve kat ortalaması (val_best = kullanılan model, val_late = son 10 ölçüm):")
+        print(T.groupby(["model", "kol"])[["val_best", "val_late", "best_olcum"]].mean().unstack().to_string(float_format=f, na_rep="-"))
+        print("\nModel başına fark:"); print(per.to_string(float_format=f))
+        print("\nKural:"); print(pd.DataFrame([r]).to_string(index=False, float_format=f))
+        print("Çöken koşular:", T.loc[T["coktu"], ["kol", "model", "hp", "kat"]].values.tolist() or "yok")
+        sys.exit(0 if r["geçti"] else 3)
     if sys.argv[1] == "--p3":
         res = Path(sys.argv[2]); T = p3_table(res)
         a, pa = p3_rule(T, "p3a", "p3b"); base = "p3b" if a["geçti"] else "p3a"
@@ -179,6 +220,20 @@ if __name__ == "__main__":
         assert p3_rule(mk([.05, .03, .02, -.01]), "p3a", "p3b")[0]["geçti"] and not p3_rule(mk([.1, .1, -.01, -.01]), "p3a", "p3b")[0]["geçti"]
         X = mk([.05] * 4); X.loc[(X["kol"] == "p3b") & (X["kat"] == 3), "val_best"] = .29
         assert not p3_rule(X, "p3a", "p3b")[0]["geçti"]     # H4'te düşen kol geçemez
+        def fake(new, up, h4=None):   # P4 kuralı: eski kol 0,30, yeni kol model başına up kadar yüksek
+            old, ms, *_ = P4_RULES[new]
+            return pd.DataFrame([{"kol": a, "model": n, "hp": h, "kat": k, "val_late": .3, "val_best":
+                                  .3 + (a == new) * (h4 if h4 is not None and k == 3 else up[i])}
+                                 for a in (old, new) for i, n in enumerate(ms) for h in (0, 1) for k in range(5)])
+        ok = lambda new, *a: p4_rule(fake(new, *a), new)[0]["geçti"]
+        assert ok("p4a", [.08, .05, .02, -.01]) and not ok("p4a", [.02] * 4) and not ok("p4a", [.1, .1, -.01, -.01])
+        assert not ok("p4a", [.08] * 4, -.01)                          # H4 katında düşen kol geçemez
+        assert ok("p4b", [.03, .02, -.01]) and not ok("p4b", [.05, -.001, -.001])
+        assert ok("p4d", [.03, .02]) and not ok("p4d", [.08, -.01]) and not ok("p4c", [.01, .02])
+        try:
+            p4_rule(fake("p4a", [.1] * 4).iloc[:-1], "p4a"); raise SystemExit("eksik koşu yakalanmadı")
+        except AssertionError:
+            pass
         print("diagnose --check ok"); sys.exit()
     if sys.argv[1] == "--hist":   # G-39: 30 dk geçmiş denemesi, P2 ile aynı model × kat × HP'de eşleştirilmiş
         p2, hi = map(Path, sys.argv[2:4])

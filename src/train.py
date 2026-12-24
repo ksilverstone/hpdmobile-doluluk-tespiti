@@ -55,7 +55,7 @@ MAX_EPOCHS, PATIENCE = 15, 3
 #                  yani her koşuda LR sonuna kadar iner. Kullanılan model yine doğrulamada en iyi ölçümdeki modeldir.
 #   p3b = p3a + ev dengeli kayıp (home_balance): evi tanımak kayıpta hiçbir kazanç sağlamaz.
 #   p3c = p3b + hub karıştırma (permute_hubs): model "1 numaralı kutu şu odadadır" diye ezberleyemez.
-P3 = D.PROTO in ("p3", "p3a", "p3b", "p3c")
+P3 = D.PROTO in ("p3", "p3a", "p3b", "p3c") or D.P4   # P4 pilotu (G-53): takvim ve LR'ler p3a ile aynı, yalnız girdi farklı
 if P3:
     EPOCH_SAMPLES, MAX_EPOCHS, PATIENCE = 12_000, 20, 10**9
 # Öğrenme hızı araması (G-43, G-45): 4 temel değer (hp0–3) + kenar için 2 yedek (hp4 en küçük, hp5 en büyük).
@@ -157,6 +157,8 @@ def tensors(P, idx, st, keys, names=("img", "env"), chunk=20000):
             out[k].append(torch.from_numpy(v if v.dtype == bool else v.astype("float16")))
     T = {k: torch.cat(v) for k, v in out.items()}
     T["y"] = torch.from_numpy(P["meta"]["y"].to_numpy()[idx]).long()
+    if D.P4:
+        T["hour"] = torch.from_numpy(D.hour_input(P, idx))
     return T
 
 
@@ -426,12 +428,12 @@ def run(model_id, fold, hp, mods=(), smoke=False, overfit=False):
     log = {"encoders": [{"modality": e.mod, "arch": type(e.enc).__name__,
                          "pretrained": getattr(e.enc, "pretrained_name", "none (trained from scratch)"),
                          "frozen": not any(p.requires_grad for p in e.parameters()), "embedding_dim": e.dim,
-                         "input": {"img": "5×32×32 → 3×3 mosaic 96×96 → 224×224×3", "env": "180 steps × (25 values + 25 masks)",
-                                   "aud": "800 steps × (5 values + 5 masks)"}[e.mod] + (" [30-min history, G-39]" if D.PROTO == "hist" and e.mod != "env" else ""),
+                         "input": {"img": "5×32×32 → 3×3 mosaic 96×96 → 224×224×3", "env": f"180 steps × ({D.ENV_C} values + {D.ENV_C} masks)" + (" [relative to the home's last 24 h, no gas channels, G-52]" if D.ENV_REL else ""),
+                                   "aud": "800 steps × (5 values + 5 masks)"}[e.mod] + (" [30-min history, G-39]" if D.HISTORY and e.mod != "env" else ""),
                          "pooling": "timm default head pooling" if e.mod == "img" else "mean over time/tokens"} for e in enc],
            "model_id": rid, "mods": mods, "hp": hp, "lr": lr, "fold": fold, "seed": SEED + fold,
            "params_total": tot, "params_trainable": trn, "batch_size": bs, "epoch_samples": ep_samples,
-           "max_epochs": max_ep, "patience": patience, "val_home": "all (same-home, time split)" if D.PROTO == "same" else D.VAL_HOME[fold], "proto": D.PROTO or "P2", "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
+           "max_epochs": max_ep, "patience": patience, "val_home": "all (same-home, time split)" if D.PROTO == "same" else D.VAL_HOME[fold], "proto": D.PROTO or "P2", "hour_input": D.P4, "optimizer": "AdamW(wd=0.05)", "schedule": "OneCycle",
            "loss": "cross-entropy, classes balanced within each training home, absent classes masked" if D.PROTO in ("p3b", "p3c") else "cross-entropy, class weights from training fold",
            "hub_permutation": D.PROTO == "p3c", "collapsed": collapsed(hist), "modality_dropout": f"p={DROP_P} per modality, at most one dropped" if mdrop else "none",
            "augmentation": "img: per-hub contrast ×U(0.6,1.4), brightness +U(-0.5,0.5) z, hub drop p=0.2" if aug else "none",
@@ -608,6 +610,30 @@ if __name__ == "__main__":
                     assert np.allclose(R[1][0], f(b, drop=d)[0].float().softmax(1).cpu().numpy(), atol=1e-4)
                 assert not np.allclose(R[1][0], R[2][0], atol=1e-2)
             assert n_hp("fuse_gated-env+aud") == 2 and n_hp("fuse_early-img+env+aud") == n_hp("env_tcn") == 4
+        if D.P4:
+            # Saat öğrenilebiliyor mu? Sahte veri: etiket yalnız saate bağlı ve günde iki tepeli (07–10 ve 18–23 arası 1,
+            # gece 2, kalan 0). Kodlayıcı yerine gürültü gömmesi. Pilotun en küçük LR'si ve adım sayısıyla iki başlık denenir.
+            def learn(head, bs=128, lr=1e-4):
+                torch.manual_seed(0); g = torch.Generator().manual_seed(1)
+                opt = torch.optim.AdamW(head.parameters(), weight_decay=0.05); n = 240_000 // bs
+                sc = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=n + 1, pct_start=0.1)
+                def draw(b):
+                    t = torch.rand(b, generator=g) * 24
+                    y = torch.where((t < 6) | (t >= 23), 2, torch.where(((t >= 7) & (t < 10)) | (t >= 18), 1, 0))
+                    return torch.randn(b, 64, generator=g), {"hour": torch.stack([(t * np.pi / 12).sin(), (t * np.pi / 12).cos()], 1)}, y
+                for _ in range(n):
+                    z, b, y = draw(bs); l = F.cross_entropy(head(z, b), y)
+                    opt.zero_grad(); l.backward(); opt.step(); sc.step()
+                head.eval(); z, b, y = draw(5000)
+                return E.metrics(y.numpy(), head(z, b).detach().softmax(1).numpy())["macro_f1"]
+            class Raw(torch.nn.Module):   # karşılaştırma: (sin, cos) doğrudan doğrusal başlığa
+                def __init__(self):
+                    super().__init__(); self.o = torch.nn.Linear(66, 3)
+                def forward(self, z, b):
+                    return self.o(torch.cat([z, b["hour"]], 1))
+            a, b = learn(M.HourHead(64)), learn(Raw())
+            print(f"saat öğrenme (sahte veri, LR 1e-4): saat gömmesi {a:.2f}, doğrudan sin/cos {b:.2f}")
+            assert a > 0.6 and a > b
         print("p3-check ok")
     elif r.cmd == "select":
         select(r.model)
