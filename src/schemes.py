@@ -3,10 +3,12 @@
     python src/schemes.py
 
 Şemalardaki boyutlar elle yazılmaz: `facts` modelleri 'meta' aygıtında kurar (ağırlık yok, hesap yok, yalnız şekiller) ve
-sayıları koddan okur. Model değişirse şema da değişir. Yazılar İngilizce (R§11); genişlik IEEE çift sütunu (7,16 inç).
+sayıları koddan okur. Model değişirse şema da değişir. Yazılar İngilizce (R§11). Fig. 3 IEEE çift sütunu (7,16 inç); Fig. 4–7 tek sütun
+(3,5 inç) ve yukarıdan aşağı akar, böylece yazılar baskıda küçülmeden (≥ 6 punto) okunur.
 Koyu kutu = birleşim noktası (R§4 "birleşim noktası mimari şemada gösterilmelidir").
 """
 import sys
+from functools import partial
 from pathlib import Path
 
 import matplotlib
@@ -59,7 +61,7 @@ def canvas(h, w=7.16):
     return fig, ax
 
 
-def box(ax, x, y, w, h, title, sub="", mod=None, fuse=False):
+def box(ax, x, y, w, h, title, sub="", mod=None, fuse=False, fs=(7.5, 6.3)):
     """Kutu (x, y = orta nokta). mod: modalite rengi; fuse: birleşim noktası (koyu). Dönüş: (sol, sağ, y)."""
     edge, face = COL[mod] if mod else (MUTED, PLAIN)
     if fuse:
@@ -67,9 +69,9 @@ def box(ax, x, y, w, h, title, sub="", mod=None, fuse=False):
     ax.add_patch(FancyBboxPatch((x - w / 2, y - h / 2), w, h, boxstyle="round,pad=0,rounding_size=0.05", fc=face, ec=edge, lw=1.1, zorder=2))
     n = sub.count("\n") + 1 if sub else 0
     c = "white" if fuse else INK
-    ax.text(x, y + .058 * n, title, ha="center", va="center", fontsize=7.5, fontweight="bold", color=c, zorder=3)
+    ax.text(x, y + .058 * n, title, ha="center", va="center", fontsize=fs[0], fontweight="bold", color=c, zorder=3)
     if sub:
-        ax.text(x, y - .075 - (.0 if n == 1 else .0), sub, ha="center", va="center", fontsize=6.3, color=c if fuse else MUTED, zorder=3, linespacing=1.25)
+        ax.text(x, y - .075, sub, ha="center", va="center", fontsize=fs[1], color=c if fuse else MUTED, zorder=3, linespacing=1.25)
     return x - w / 2, x + w / 2, y
 
 
@@ -82,14 +84,6 @@ def note(ax, x, y, s, **k):
     ax.text(x, y, s, **{"ha": "center", "va": "center", "fontsize": 6.3, "color": MUTED, **k})
 
 
-def out(ax, x, y, src, d_in):
-    """Ortak son: başlık → 3 sınıf olasılığı."""
-    l, r, _ = box(ax, x, y, .98, .52, "Joint head", f"dropout 0.2\nlinear {d_in} → 3")
-    arrow(ax, src, (l, y))
-    l2, _, _ = box(ax, x + 1.13, y, .86, .52, "Output", "softmax:\n0 / 1 / 2+ people")
-    arrow(ax, (r, y), (l2, y))
-
-
 def save(fig, name):
     FIG.mkdir(parents=True, exist_ok=True)
     for e in ("pdf", "png"):
@@ -98,7 +92,9 @@ def save(fig, name):
 
 
 ROWS = ("img", "env", "aud")
-CAND = "a / b / c: the three candidate encoders, in the order of Fig. 3."
+CAND = "a / b / c: the three candidate encoders, in the order of Fig. 3"
+X = dict(zip(ROWS, (.6, 1.75, 2.9)))                                 # tek sütunda her modalite bir dikey şerit
+cbox = partial(box, fs=(7, 6))
 opts = lambda F, m, k: " / ".join(str(F[m, a][k]) for a in ARCH[m])
 
 
@@ -130,75 +126,73 @@ def overall(F):
 
 def early(F):
     """Fig. 4: kodlayıcıdan önce, düşük seviye özellikler yan yana → tek ortak ağ."""
-    fig, ax = canvas(2.5)
-    sub = {"img": "per hub: mean, SD,\n4 × 4 thumbnail, mask", "env": "per channel: value, 30-min\nchange, SD, mask", "aud": "per hub: mean, SD,\nmax, mask"}
+    fig, ax = canvas(2.62, 3.5)
+    sub = {"img": "per hub: mean, SD,\n4 × 4 thumbnail,\nmask", "env": "per channel: value,\n30-min change,\nSD, mask", "aud": "per hub: mean,\nSD, max, mask"}
     a, b, _ = F["early"]
-    for m, y in zip(ROWS, (2.05, 1.25, .45)):
-        r = box(ax, .92, y, 1.6, .6, f"{NAME[m]} ({F['feat'][m]} features)" if m != "env" else f"Environ. ({F['feat'][m]} features)", sub[m], m)
-        arrow(ax, (r[1], y), (2.12, 1.25 + (y - 1.25) * .3), m)
-    f = box(ax, 2.6, 1.25, .96, .8, "Concatenate", f"{' + '.join(str(F['feat'][m]) for m in ROWS)}\n= {a}", fuse=True)
-    j = box(ax, 4.0, 1.25, 1.36, .8, "Joint encoder", f"linear {a} → {b}, GELU\nlinear {b} → {b}, GELU\ndropout 0.2 after each")
-    arrow(ax, (f[1], 1.25), (j[0], 1.25))
-    h = box(ax, 5.3, 1.25, .82, .52, "Head", f"linear {b} → {M.N_CLASSES}"); arrow(ax, (j[1], 1.25), (h[0], 1.25))
-    o = box(ax, 6.53, 1.25, 1.0, .52, "Output", "softmax:\n0 / 1 / 2+ people"); arrow(ax, (h[1], 1.25), (o[0], 1.25))
-    note(ax, 2.6, .66, "fusion point:\nbefore any encoder", color=INK)
+    for m, x in X.items():
+        cbox(ax, x, 2.27, 1.08, .6, NAME[m], sub[m], m)
+        arrow(ax, (x, 1.97), (1.75 + (x - 1.75) * .5, 1.71), m)
+    cbox(ax, 1.75, 1.5, 1.7, .42, "Concatenate", " + ".join(str(F["feat"][m]) for m in ROWS) + f" = {a} features", fuse=True)
+    note(ax, 2.67, 1.5, "fusion point:\nbefore any\nencoder", color=INK, ha="left", fontsize=6)
+    cbox(ax, 1.75, .88, 2.2, .5, "Joint encoder", f"linear {a} → {b}, GELU, dropout 0.2\nlinear {b} → {b}, GELU, dropout 0.2")
+    cbox(ax, 1.75, .25, 2.2, .4, "Output", f"linear {b} → {M.N_CLASSES}, softmax: 0 / 1 / 2+ people")
+    arrow(ax, (1.75, 1.29), (1.75, 1.13)); arrow(ax, (1.75, .63), (1.75, .45))
     save(fig, "fig4_early_fusion")
 
 
 def intermediate(F):
     """Fig. 5: her modalitenin token'ları öteki iki modalitenin token'larına bakar (cross-attention)."""
     d, n = F["intermediate"]["d"], F["intermediate"]["head"]
-    fig, ax = canvas(3.15); Y = (2.67, 1.85, 1.03)
-    KV = {"img": {"img": .1, "env": -.07, "aud": -.2}, "env": {"img": .17, "env": 0, "aud": -.17}, "aud": {"img": .2, "env": .07, "aud": -.1}}   # ok uçları çakışmasın
-    for m, y in zip(ROWS, Y):
-        e = box(ax, .84, y, 1.5, .6, f"{NAME[m]} encoder", f"tokens: {opts(F, m, 'tokens')}", m)
-        p = box(ax, 2.13, y, .8, .5, "Project", f"tokens → {d}", m); arrow(ax, (e[1], y), (p[0], y), m)
-        for k, y2 in zip(ROWS, Y):                                  # düz: kendi token'ı (Q); kesikli: ötekilere K, V olarak
-            arrow(ax, (p[1], y), (3.28, y2 + KV[k][m]), m, dashed=k != m)
-        q = box(ax, 3.88, y, 1.2, .56, "Cross-attention", f"{F['heads']} heads; add & norm;\nmean over tokens", fuse=True)
-        arrow(ax, (q[1], y), (4.78, 1.85 + (y - 1.85) * .22), m)
-    c = box(ax, 5.05, 1.85, .54, .62, "Concat", f"3 × {d}\n= {n}")
-    h = box(ax, 5.87, 1.85, .74, .62, "Joint head", f"dropout 0.2\n{n} → 3"); arrow(ax, (c[1], 1.85), (h[0], 1.85))
-    o = box(ax, 6.72, 1.85, .7, .62, "Output", "softmax:\n0 / 1 / 2+"); arrow(ax, (h[1], 1.85), (o[0], 1.85))
-    arrow(ax, (.35, .42), (.75, .42)); note(ax, .82, .42, "query (own tokens)", ha="left")
-    arrow(ax, (2.0, .42), (2.4, .42), dashed=True); note(ax, 2.47, .42, "key / value (tokens of the other two modalities)", ha="left")
-    note(ax, 5.95, .42, "fusion point: dark boxes", color=INK)
-    note(ax, 3.58, .17, CAND)
+    fig, ax = canvas(3.3, 3.5)
+    KV = {"img": {"img": -.2, "env": .08, "aud": .3}, "env": {"img": -.28, "env": 0, "aud": .28}, "aud": {"img": -.3, "env": -.08, "aud": .2}}   # ok uçları çakışmasın
+    for m, x in X.items():
+        cbox(ax, x, 3.0, 1.08, .5, NAME[m], f"encoder, tokens:\n{opts(F, m, 'tokens')}", m)
+        cbox(ax, x, 2.45, 1.08, .28, f"tokens → {d}", "", m); arrow(ax, (x, 2.75), (x, 2.59), m)
+        for k, x2 in X.items():                                     # düz: kendi token'ı (Q); kesikli: ötekilere K, V olarak
+            arrow(ax, (x, 2.31), (x2 + KV[k][m], 1.87), m, dashed=k != m)
+        cbox(ax, x, 1.6, 1.08, .54, "Cross-attention", f"{F['heads']} heads; add & norm;\nmean over tokens", fuse=True)
+        arrow(ax, (x, 1.33), (1.75 + (x - 1.75) * .5, 1.12), m)
+    cbox(ax, 1.75, .85, 2.6, .52, "Concatenate and classify", f"3 × {d} = {n}, dropout 0.2, linear {n} → {M.N_CLASSES},\nsoftmax: 0 / 1 / 2+ people")
+    arrow(ax, (.12, .43), (.42, .43)); note(ax, .47, .43, "query (own tokens)", ha="left", fontsize=6)
+    arrow(ax, (1.55, .43), (1.85, .43), dashed=True); note(ax, 1.9, .43, "key / value (other modalities)", ha="left", fontsize=6)
+    note(ax, 1.75, .28, "dark boxes: fusion point", color=INK, fontsize=6)
+    note(ax, 1.75, .12, CAND, fontsize=6)
     save(fig, "fig5_intermediate_fusion")
 
 
 def late(F):
     """Fig. 6: üç bağımsız modelin olasılıkları ağırlıklı toplanır; yeni eğitim yok."""
-    fig, ax = canvas(2.5)
-    for m, y in zip(ROWS, (2.05, 1.25, .45)):
-        e = box(ax, .88, y, 1.5, .52, f"{NAME[m]} model", "encoder + own head", m)
-        p = box(ax, 2.5, y, 1.16, .52, f"$p_{{{m}}}$", "3 class probabilities", m); arrow(ax, (e[1], y), (p[0], y), m)
-        arrow(ax, (p[1], y), (3.72, 1.25 + (y - 1.25) * .3), m)
-        note(ax, 3.4, 1.25 + (y - 1.25) * .72 + (.12 if y >= 1.25 else -.12), rf"$\alpha_{{{m}}}$", fontsize=8, color=INK)
-    f = box(ax, 4.45, 1.25, 1.46, .8, "Decision fusion", "p = Σ α$_m$ p$_m$\nα$_m$ ≥ 0,  Σ α$_m$ = 1", fuse=True)
-    o = box(ax, 6.25, 1.25, 1.2, .52, "Output", "arg max:\n0 / 1 / 2+ people"); arrow(ax, (f[1], 1.25), (o[0], 1.25))
-    note(ax, 5.2, .45, f"No joint training. α is chosen per fold on the validation home:\ngrid with step 0.05 ({F['alphas']} candidates), best Macro-F1.")
-    note(ax, 4.45, 1.8, "fusion point: after the decisions", color=INK)
+    fig, ax = canvas(2.75, 3.5)
+    for m, x in X.items():
+        cbox(ax, x, 2.45, 1.08, .5, NAME[m], "separate model:\nencoder + own head", m)
+        cbox(ax, x, 1.85, 1.08, .4, f"$p_{{{m}}}$", "3 probabilities", m); arrow(ax, (x, 2.2), (x, 2.05), m)
+        x2 = 1.75 + (x - 1.75) * .5
+        arrow(ax, (x, 1.65), (x2, 1.34), m)
+        note(ax, (x + x2) / 2 + (-.2 if m == "img" else .2), 1.47, rf"$\alpha_{{{m}}}$", fontsize=7.5, color=INK)
+    cbox(ax, 1.75, 1.11, 1.7, .46, "Decision fusion", "p = Σ α$_m$ p$_m$,  α$_m$ ≥ 0,  Σ α$_m$ = 1", fuse=True)
+    note(ax, 2.67, 1.08, "fusion point:\nafter the\ndecisions", color=INK, ha="left", fontsize=6)
+    cbox(ax, 1.75, .52, 1.7, .4, "Output", "arg max: 0 / 1 / 2+ people"); arrow(ax, (1.75, .88), (1.75, .72))
+    note(ax, 1.75, .15, f"No joint training. α is chosen per fold on the validation home:\ngrid with step 0.05 ({F['alphas']} candidates), best Macro-F1.", fontsize=6)
     save(fig, "fig6_late_fusion")
 
 
 def gated(F):
     """Fig. 7: her örnek ve her özellik boyutu için öğrenilen ağırlık; ağırlıklar modaliteler arasında 1'e toplanır."""
     d, (gi, go) = F["gated"]["d"], F["gate"]
-    fig, ax = canvas(3.0); Y = (2.42, 1.6, .78)
-    for m, y in zip(ROWS, Y):
-        e = box(ax, .84, y, 1.5, .6, f"{NAME[m]} encoder", f"embedding: {opts(F, m, 'emb')}", m)
-        p = box(ax, 2.15, y, .8, .5, f"$h_{{{m}}}$", f"linear → {d}", m); arrow(ax, (e[1], y), (p[0], y), m)
-        arrow(ax, (p[1], y), (3.0, 2.3 + (y - 1.6) * .16), m, dashed=True)
-        arrow(ax, (p[1], y), (3.0, 1.0 + (y - 1.6) * .16), m)
-    g = box(ax, 3.78, 2.3, 1.56, .62, "Learnable gate", f"linear {gi} → {go};\nsoftmax across modalities")
-    f = box(ax, 3.78, 1.0, 1.56, .62, "Gated sum", f"z = Σ w$_m$ ⊙ h$_m$\n({d} values)", fuse=True)
-    arrow(ax, (3.78, g[2] - .31), (3.78, 1.31))
-    note(ax, 3.86, 1.65, f"weights $w_m$ ({d} per modality,\nΣ w$_m$ = 1 for every dimension)", ha="left")
-    out(ax, 5.25, 1.0, (f[1], 1.0), F["gated"]["head"])
-    note(ax, 5.95, 2.3, "Two modalities: identical to\ng = sigmoid(W[h$_A$; h$_B$] + b),\nz = g ⊙ h$_A$ + (1 − g) ⊙ h$_B$", linespacing=1.4)
-    note(ax, 3.78, .52, "fusion point: before the head", color=INK)
-    note(ax, 3.58, .17, "dashed: input to the gate;  solid: values that are weighted.  A missing modality gets weight 0.  " + CAND)
+    fig, ax = canvas(3.3, 3.5)
+    for m, x in X.items():
+        cbox(ax, x, 3.0, 1.08, .5, NAME[m], f"encoder, embedding:\n{opts(F, m, 'emb')}", m)
+        cbox(ax, x, 2.4, 1.08, .4, f"$h_{{{m}}}$", f"linear → {d}", m); arrow(ax, (x, 2.75), (x, 2.6), m)
+        arrow(ax, (x, 2.2), (.8 + (x - 1.75) * .35, 1.76), m)
+        arrow(ax, (x, 2.2), (2.7 + (x - 1.75) * .35, 1.76), m, dashed=True)
+    s = cbox(ax, .8, 1.5, 1.3, .52, "Gated sum", f"z = Σ w$_m$ ⊙ h$_m$\n({d} values)", fuse=True)
+    g = cbox(ax, 2.7, 1.5, 1.36, .52, "Learnable gate", f"linear {gi} → {go},\nsoftmax over modalities")
+    arrow(ax, (g[0], 1.5), (s[1], 1.5)); note(ax, 1.735, 1.59, "$w_m$", color=INK, fontsize=7)
+    note(ax, 2.7, 1.08, "Σ w$_m$ = 1 in every dimension;\na missing modality gets weight 0", fontsize=6)
+    cbox(ax, .8, .75, 1.4, .52, "Output", f"dropout 0.2, linear {F['gated']['head']} → {M.N_CLASSES},\nsoftmax: 0 / 1 / 2+"); arrow(ax, (.8, 1.24), (.8, 1.01))
+    note(ax, 2.7, .72, "Two modalities: identical to\ng = sigmoid(W[h$_A$; h$_B$] + b),\nz = g ⊙ h$_A$ + (1 − g) ⊙ h$_B$", fontsize=6, linespacing=1.35)
+    note(ax, 1.75, .28, "dark box: fusion point.  solid: weighted values;  dashed: gate input", color=INK, fontsize=6)
+    note(ax, 1.75, .12, CAND, fontsize=6)
     save(fig, "fig7_gated_fusion")
 
 

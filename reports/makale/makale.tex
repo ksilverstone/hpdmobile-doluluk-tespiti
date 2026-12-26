@@ -2,13 +2,15 @@
 % Durum: Bölüm 1-4 yazıldı. Özet, 5 (Bulgular), 6 (Tartışma), 7 (Sonuç) ve ekler henüz yazılmadı.
 \documentclass[conference]{IEEEtran}
 \usepackage{fontspec}
-\setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Language=Turkish]
+\setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Script=Latin, Language=Turkish]
 \usepackage[turkish,shorthands=off]{babel}
 \addto\captionsturkish{\renewcommand{\figurename}{Fig.}\renewcommand{\tablename}{TABLE}\renewcommand{\refname}{Kaynaklar}}
-\usepackage{amsmath,amssymb,graphicx,booktabs,url,cite}
+\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,url,cite}
 \graphicspath{{../figures/final/}}
 % İngilizce altyazılar: Türkçe küçük-büyük harf kuralı (i→İ) İngilizce sözcüklere uygulanmasın
-\newcommand{\encaption}[1]{\caption[#1]{{\addfontfeatures{Language=English}#1}}}
+\newcommand{\encaption}[1]{\caption[#1]{{\addfontfeatures{Language=Default}#1}}}
+% Yazı tipi küçük büyük harfte "i"yi noktasız çizer (GIRIŞ); noktalı harfi başlıklara elle koyarız
+\newcommand{\isc}{{\XeTeXglyph\XeTeXglyphindex"idotaccent.sc" }}
 
 \begin{document}
 \title{Görülmemiş Evlerde Çok Modlu Doluluk Tespiti:\\Görüntü, Ortam ve Ses Füzyonunun Ev Bazlı Değerlendirilmesi}
@@ -17,7 +19,7 @@
 
 % TODO Özet (150-250 sözcük, gerçek sayılarla) ve 4-6 anahtar kelime: bulgular yazıldıktan sonra.
 
-\section{Giriş}
+\section[Giriş]{G\isc r\isc ş}
 Binalar küresel enerji talebinin yaklaşık \%30'unu oluşturur; bunun yaklaşık \%70'i konutlardadır ve gelişmiş ekonomilerde konut enerjisinin yaklaşık \%70'i mekân ve su ısıtmaya gider \cite{iea2025}. Evde kimse yokken ısıtma ve soğutmayı kısmak bu tüketimi azaltabilir, ancak kazanç doluluğun doğru algılanmasına bağlıdır. Sekiz evin sensör verisiyle yapılan bir benzetimde doluluğa duyarlı termostat ortalama \%28 tasarruf sağlamış, benzer sensörler kullanan ticari yöntem ise evlerin dördünde tüketimi artırmıştır \cite{lu2010thermostat}. Tek evde 20 ay süren bir saha çalışmasında ticari doluluk sensörü uyuyan kişileri algılayamamış, gece yarısı yanlış negatif oranı \%100'e yaklaşmıştır \cite{pang2025field}.
 
 Bu örnekler tek bir algılayıcının kör noktalarını gösterir. Kamera karanlıkta ve görüş alanı dışında işe yaramaz; mikrofon sessizce oturan ya da uyuyan kişiyi duymaz; sıcaklık ve nem yavaş değişir ve evin ısıtma düzeninden etkilenir. Üç kaynağın kör noktaları farklı olduğu için birlikte kullanılmaları makul bir hipotezdir. Asıl zorluk ise uygulamadadır: bir cihaz, verisi eğitimde hiç bulunmayan bir eve kurulur. Bu nedenle bu çalışmada her model, eğitimde ve ayar seçiminde hiç görmediği evlerde sınanmıştır.
@@ -32,7 +34,7 @@ Görev, 10 saniyelik bir pencerede evdeki kişi sayısını üç sınıftan biri
 
 Çalışmanın katkıları: (i) aynı veri, bölme ve seçim kuralı altında dokuz tek modalite modeli ile dört füzyon yönteminin ev bazlı karşılaştırması; (ii) modalite, etkileşim ve ağırlıklandırma katkısını ayıran ablasyonlar; (iii) ardışık dakikaların bağımlılığını hesaba katan, günleri yeniden örnekleyen istatistiksel analiz; (iv) yalnız günün saatini kullanan basit bir modelle karşılaştırma ve bu karşılaştırmanın ortaya koyduğu sınırlılıkların açıkça raporlanması.
 
-\section{İlgili Çalışmalar}
+\section[İlgili Çalışmalar]{İlg\isc l\isc\ Çalışmalar}
 \subsection{Konutlarda Doluluk Tespiti}
 Kullandığımız HPDmobile veri seti, altı evden toplanan görüntü, ses ve ortam ölçümlerini içerir \cite{jacoby2021dataset}. Veri setini toplayan ekip görüntüde az örnekle öğrenme, seste rastgele orman ve ortam verisinde uzamsal-zamansal örüntü ağı kullanmış, kararları VEYA kapısıyla birleştirerek üç evde \%95,0--95,7 doğruluk bildirmiştir \cite{tan2022fusion}. Bu çalışmanın hedefi ikilidir (var/yok) ve görüntüleri, yayımlanan $32\times32$ sürümden daha yüksek çözünürlüklüdür ($112\times112$). Aynı veri üzerindeki doktora tezinde anlık ölçümler önceki doluluk tahminleriyle birleştirilmiş ve ortalama \%78 doğruluk elde edilmiştir; yalnız saat ve hafta içi/sonu bilgisini kullanan model \%71'e ulaşmıştır \cite{jacoby2021thesis}. Günün saatinin bu veride güçlü bir referans olduğu buradan da görülmektedir.
 
@@ -50,7 +52,7 @@ Tablo~\ref{tab:related} çalışmaları özetler. İncelediğimiz çalışmalar 
 \encaption{Related studies on occupancy detection. Results are not directly comparable because targets, splits and metrics differ.}
 \label{tab:related}
 \footnotesize
-\begin{tabular}{@{}lllll@{}}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}Xl>{\raggedright\arraybackslash}X@{}}
 \toprule
 Study & Data & Method & Target & Reported result \\
 \midrule
@@ -60,7 +62,7 @@ Chae and Son \cite{chae2026sound} & HPDmobile; audio & Pre-trained temporal mode
 Kumari and Thangam \cite{kumari2026unseen} & 5 public sets; environment & 29 rooms, unseen data set & Occupied / empty & F1 0.68--0.76 within, about 0.50 across sets \\
 This work & HPDmobile; image, audio, environment & 9 unimodal and 4 fusion models, unseen home & 0 / 1 / 2+ people & Macro-F1, Section~\ref{sec:results} \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table*}
 
 \section{Gereç ve Yöntem}
@@ -196,7 +198,7 @@ g = \mathrm{softmax}_m\big(W[h_1;h_2;h_3]+b\big), \quad z = \textstyle\sum_m g_m
 
 Early, intermediate ve gated eğitiminde her modalite 0,1 olasılıkla gizlenir; aynı örnekte en çok biri gizlenir \cite{neverova2016moddrop}.
 
-\section{Deney Düzeni}
+\section[Deney Düzeni]{Deney Düzen\isc}
 \subsection{Eğitim Ayarları}
 Eğitimler Google Colab'da NVIDIA L4 GPU ile, PyTorch kullanılarak yapılmıştır. Kayıp, sınıf ağırlıklı çapraz entropidir; ağırlıklar eğitim evlerinden hesaplanır. AdamW \cite{loshchilov2017adamw} (ağırlık azaltma 0,05), OneCycle öğrenme hızı takvimi \cite{smith2017onecycle} (ilk \%10 ısınma) ve gradyan kırpma (1,0) kullanılmıştır. Yığın boyutu görüntü içeren kodlayıcılı modellerde 128, diğerlerinde 256'dır. Bir tur, eğitim evlerinden rastgele 12.000 örnektir; her model 20 tur eğitilir ve doğrulama evinde en yüksek Macro-F1'i veren turun ağırlıkları kullanılır. Veri çeşitlendirme yapılmamıştır. Rastgelelik tohumu kat numarasına göre 42--46'dır ve her ayar bir kez eğitilmiştir.
 
