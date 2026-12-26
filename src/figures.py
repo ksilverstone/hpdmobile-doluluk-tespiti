@@ -1,0 +1,168 @@
+"""Sonuç grafikleri (yönerge R§5.1, R§8, R§9, R§11) → reports/figures/final/{fig9_performance,roc_pr,ablation,forest}.{pdf,png}
+
+    RESULTS_DIR=results/P3 python src/evaluate.py    önce metrik tabloları
+    python src/figures.py                            sonra grafikler (+ results/P3/tables/*.csv)
+
+Girdi: metrics_fold.csv, stats.csv ve kayıtlı test tahminleri. Hiçbir sayı elle yazılmaz.
+Renk anlamı bütün makalede aynı (schemes.py): sarı = görüntü, pembe = ortam, mor = ses, koyu = füzyon, gri = referans.
+"""
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import average_precision_score, precision_recall_curve, roc_auc_score, roc_curve
+
+os.environ.setdefault("RESULTS_DIR", str(Path(__file__).resolve().parents[1] / "results" / "P3"))
+sys.path.insert(0, str(Path(__file__).parent))
+import evaluate as E  # noqa: E402
+from schemes import COL, INK, MUTED, plt, save  # noqa: E402
+from stats import PAIRS, read  # noqa: E402
+
+REF, GRID = "#8b8a85", "#e4e3df"
+plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": MUTED, "xtick.color": MUTED, "ytick.color": MUTED,
+                     "axes.axisbelow": True, "grid.color": GRID, "grid.linewidth": .6, "legend.frameon": False, "axes.titlesize": 8, "axes.titleweight": "bold"})
+T = "img+env+aud"
+MODELS = [("img_resnet50", "ResNet-50", "img"), ("img_vit_small", "ViT-S/16", "img"), ("img_swin_tiny", "Swin-T", "img"),
+          ("env_tcn", "TCN", "env"), ("env_patchtst", "PatchTST", "env"), ("env_tst", "TST", "env"),
+          ("aud_tcn", "TCN", "aud"), ("aud_patchtst", "PatchTST", "aud"), ("aud_tst", "TST", "aud"),
+          (f"fuse_early-{T}", "Early", "fuse"), (f"fuse_intermediate-{T}", "Intermediate", "fuse"), (f"late-{T}", "Late", "fuse"), (f"fuse_gated-{T}", "Gated", "fuse"),
+          ("baseline_lr_hour", "Hour-only LR", "ref")]
+GROUP = {"img": "Image", "env": "Environment", "aud": "Audio", "fuse": "Fusion", "ref": "Reference"}
+C = {k: v[0] for k, v in COL.items()} | {"fuse": INK, "ref": REF}
+FOLD = ["H1", "H3", "H4", "H5", "H2+H6"]
+
+
+def chance():
+    """Girdiye bakmadan üç sınıfı eşit olasılıkla söyleyen tahminin beklenen Macro-F1'i (kat ortalaması): F1_c = 2pq/(p+q), q = 1/3."""
+    y = read("env_tcn"); r = []
+    for _, d in y.groupby("fold"):
+        p = d["y_true"].value_counts(normalize=True)
+        p = p[p >= .01]
+        r.append((2 * p / 3 / (p + 1 / 3)).mean())
+    return np.mean(r)
+
+
+def performance(F, ch):
+    """Fig. 9: her yapılandırmanın kat ortalaması ± SD'si ve tek tek katları. SD yayılımı gösterir, güven aralığı değildir."""
+    fig, ax = plt.subplots(figsize=(7.16, 2.9), layout="constrained")
+    x, pos = 0, {}
+    for i, (m, _, g) in enumerate(MODELS):
+        x += 1 + .7 * (i > 0 and MODELS[i - 1][2] != g); pos.setdefault(g, []).append(x)
+        v = F.loc[F["model_id"] == m].sort_values("fold")["macro_f1"].to_numpy()
+        assert len(v) == 5, m
+        ax.bar(x, v.mean(), .66, color=C[g], alpha=.32, zorder=2); ax.plot([x - .33, x + .33], [v.mean()] * 2, color=C[g], lw=2, zorder=3)
+        ax.errorbar(x, v.mean(), v.std(ddof=1), color=INK if g != "fuse" else MUTED, lw=1, capsize=2.5, zorder=4)
+        ax.scatter(x + np.linspace(-.2, .2, 5), v, s=9, color=C[g], edgecolor="white", lw=.5, zorder=5)
+        ax.text(x, .012, f"{v.mean():.2f}", ha="center", fontsize=6.5, color=INK, zorder=6)
+    ax.axhline(ch, color=MUTED, lw=1, ls="--", zorder=1); ax.text(1.006, ch, f"random\nguess\n{ch:.3f}", transform=ax.get_yaxis_transform(), fontsize=6.5, color=MUTED, va="center")
+    P = [p for g in pos.values() for p in g]
+    ax.set_xticks(P, [n for _, n, _ in MODELS], rotation=30, ha="right", rotation_mode="anchor"); ax.tick_params(axis="x", length=0)
+    for g, p in pos.items():
+        ax.text(np.mean(p), .56, GROUP[g], ha="center", fontsize=7.5, fontweight="bold", color=INK)
+    ax.set(ylim=(0, .59), xlim=(.4, x + .6), ylabel="Test Macro-F1 (unseen homes)"); ax.grid(axis="y")
+    save(fig, "fig9_performance")
+
+
+def roc_pr():
+    """ROC ve PR eğrileri, sınıf başına bire-karşı-hepsi, beş katın birleşik test tahminleri. Parantez: birleşik AUC / AP."""
+    names = ["0 people", "1 person", "2+ people"]
+    S = [("Late fusion", f"late-{T}", INK, "-"), ("Env. TCN", "env_tcn", C["env"], "-"), ("Hour-only LR", "baseline_lr_hour", REF, (0, (4, 1.5)))]
+    fig, ax = plt.subplots(2, 3, figsize=(7.16, 4.7), layout="constrained")
+    R = []
+    for n, m, col, ls in S:
+        d = pd.read_csv(E.RES / "oof" / f"{m}.csv")
+        for c in range(3):
+            y, p = (d["y_true"] == c).to_numpy(), d[f"p_class_{c}"].to_numpy()
+            auc, ap = roc_auc_score(y, p), average_precision_score(y, p); 
+            k = [(roc_auc_score(g["y_true"] == c, g[f"p_class_{c}"]), average_precision_score(g["y_true"] == c, g[f"p_class_{c}"])) for _, g in d.groupby("fold") if .01 <= (g["y_true"] == c).mean() < 1]
+            R.append((m, names[c], auc, ap, *np.mean(k, 0), len(k), y.mean()))
+            fpr, tpr, _ = roc_curve(y, p); ax[0, c].plot(fpr, tpr, color=col, ls=ls, lw=1.6, label=f"{n} ({auc:.2f})")
+            pr, rc, _ = precision_recall_curve(y, p); i = np.unique(np.linspace(0, len(pr) - 1, 4000).astype(int))
+            ax[1, c].plot(rc[i], pr[i], color=col, ls=ls, lw=1.6, label=f"{n} ({ap:.2f})")
+            ax[0, c].set_title(names[c])
+            if m == S[-1][1]:
+                ax[0, c].plot([0, 1], [0, 1], color=MUTED, lw=.9, ls=":"); ax[1, c].axhline(y.mean(), color=MUTED, lw=.9, ls=":")
+    for i, (xl, yl) in enumerate([("False positive rate", "True positive rate"), ("Recall", "Precision")]):
+        for c, b in enumerate(ax[i]):
+            b.set(xlim=(0, 1), ylim=(0, 1), xlabel=xl, ylabel=yl if c == 0 else ""); b.grid(True)
+            b.legend(fontsize=5.8, loc="upper right" if i else "lower right", handlelength=1.4, labelspacing=.25, borderaxespad=.2)
+    fig.supxlabel("Dotted line: no information (diagonal in ROC, class share in PR).  Parentheses: AUC (top), average precision (bottom).\nPredictions of the five test folds are pooled.  Env. TCN is the unimodal model selected on validation homes.", fontsize=6.5, color=MUTED)
+    save(fig, "roc_pr")
+    return pd.DataFrame(R, columns=["model_id", "class", "roc_auc_pooled", "average_precision_pooled", "roc_auc_fold_mean", "average_precision_fold_mean", "folds_with_class", "class_share"])
+
+
+LABEL = {"H1 best fusion vs best unimodal": "Late − best unimodal (main)", "early vs best unimodal": "Early − best unimodal", "intermediate vs best unimodal": "Intermediate − best unimodal",
+         "gated vs best unimodal": "Gated − best unimodal", "A2 cross-attention vs concat": "A2  Cross-attention − concatenation", "A3 learned vs fixed gate": "A3  Learned − fixed gate",
+         "all vs env+audio": "A1  All − (env. + audio)", "all vs image+audio": "A1  All − (image + audio)", "all vs image+env": "A1  All − (image + env.)", "all vs image only": "A1  All − image only",
+         "all vs env only": "A1  All − env. only", "all vs audio only": "A1  All − audio only", "late tuned vs equal weights": "A5  Tuned − equal late weights",
+         "best fusion vs hour only": "Late − hour-only LR", "best unimodal vs hour only": "Best unimodal − hour-only LR"}
+
+
+def ablation(S):
+    """Ablation: tam model − değiştirilmiş model, kat kat. Sıfırın sağı = bileşen işe yaramış. Kat başına 1 nokta, çizgi = ortalama."""
+    f1 = lambda m: np.array([E.metrics(d["y_true"].to_numpy(), np.eye(3)[d["y_pred"].to_numpy()])["macro_f1"] for _, d in read(m).groupby("fold")])
+    rows = [(LABEL[n], 100 * (f1(a) - f1(b))) for _, n, a, b in PAIRS if LABEL[n].startswith("A")]
+    rows.sort(key=lambda r: r[0][:2])
+    fig, ax = plt.subplots(figsize=(7.16, 3.2), layout="constrained")
+    mk, lim = ["o", "s", "^", "D", "v"], (-21, 13)
+    assert all(lim[0] < d.min() and d.max() < lim[1] for _, d in rows)      # eksen dışında kalan nokta olmasın
+    for i, (n, d) in enumerate(rows):
+        assert np.isclose(d.mean(), 100 * S.set_index("comparison")["delta"][[k for k, v in LABEL.items() if v == n][0]], atol=.02), n
+        ax.plot([d.mean()] * 2, [i - .3, i + .3], color=INK, lw=2.2, zorder=3, label="mean of 5 folds" if i == 0 else None)
+        for k in range(5):
+            ax.scatter(d[k], i + (k - 2) * .11, s=17, marker=mk[k], color=REF, edgecolor="white", lw=.5, zorder=4, label=FOLD[k] if i == 0 else None)
+        ax.text(lim[1] + .6, i, f"{d.mean():+.1f}  ({(d > 0).sum()}/5)".replace("-", "−"), va="center", fontsize=7, color=INK)
+    ax.axvline(0, color=MUTED, lw=1); ax.set_yticks(range(len(rows)), [r[0] for r in rows]); ax.invert_yaxis(); ax.tick_params(axis="y", length=0)
+    ax.text(lim[1] + .6, -.85, "mean (folds > 0)", fontsize=6.5, color=MUTED, va="center")
+    ax.set(xlabel="Δ Macro-F1, percentage points (right of 0: the full model is better)", xlim=lim); ax.grid(axis="x")
+    fig.legend(*ax.get_legend_handles_labels(), title="Test home", title_fontsize=7, loc="outside right center", fontsize=6.5)
+    save(fig, "ablation")
+    return pd.DataFrame([[n, *d, d.mean(), d.std(ddof=1)] for n, d in rows], columns=["comparison", *FOLD, "mean_pp", "sd_pp"])
+
+
+def forest(S):
+    """15 karşılaştırmanın farkı ve %95 güven aralığı (gün bootstrap'ı), yanında ham ve Holm düzeltmeli p (gün takas testi)."""
+    fig, ax = plt.subplots(figsize=(7.16, 3.9)); fig.subplots_adjust(left=.31, right=.71, top=.9, bottom=.12)
+    y, ticks = 0, []
+    fam = {"ana": "Planned: fusion", "A1": "Planned: modality contribution", "A5": "Planned: late weights", "saat": "Exploratory: vs. hour-only"}
+    fp = lambda p: "<0.001" if p < .001 else f"{p:.3f}" if p < .1 else f"{p:.2f}"
+    for f, d in S.groupby("family", sort=False):
+        ax.text(-.74, y, fam[f], transform=ax.get_yaxis_transform(), fontsize=7, fontweight="bold", color=INK, va="center", ha="left", clip_on=False); y += 1
+        for r in d.itertuples():
+            a, b, c = 100 * r.ci_low, 100 * r.delta, 100 * r.ci_high; col = REF if f == "saat" else INK
+            ax.plot([a, c], [y, y], color=col, lw=1.6); ax.scatter(b, y, s=22, color=col, edgecolor="white", lw=.6, zorder=3)
+            for x, s in zip((1.03, 1.42, 1.57), (f"{b:+.1f}  [{a:+.1f}, {c:+.1f}]".replace("-", "−"), fp(r.p), fp(r.p_holm))):
+                ax.text(x, y, s, transform=ax.get_yaxis_transform(), fontsize=6.8, va="center", ha="left", color=INK)
+            ticks.append((y, LABEL[r.comparison].replace("A1  ", ""))); y += 1
+        y += .35
+    for x, s in zip((1.03, 1.42, 1.57), ("Δ  [95% CI]", "p", "Holm p")):
+        ax.text(x, -1, s, transform=ax.get_yaxis_transform(), fontsize=7, fontweight="bold", va="center", ha="left")
+    ax.axvline(0, color=MUTED, lw=1); ax.set_yticks(*zip(*ticks)); ax.tick_params(axis="y", length=0); ax.set_ylim(y - .3, -.6)
+    ax.set_xlabel("Δ Macro-F1 (percentage points)"); ax.grid(axis="x"); ax.spines["left"].set_visible(False)
+    save(fig, "forest")
+
+
+def tables(F, S, ch):
+    """Makale tabloları: ana sonuç (kat ort. ± SD ve birleşik ayrı) ve istatistik (yönergedeki sütunlar)."""
+    P = pd.read_csv(E.RES / "metrics_summary.csv").set_index("model_id"); R = []
+    for m, n, g in MODELS:
+        d, r = F[F["model_id"] == m], {"Configuration": f"{GROUP[g]} – {n}"}
+        for k, lab in [("macro_f1", "Macro-F1"), ("accuracy", "Accuracy"), ("balanced_accuracy", "Balanced acc."), ("weighted_f1", "Weighted F1"), ("roc_auc_ovr_macro", "ROC-AUC"), ("pr_auc_macro", "PR-AUC")]:
+            r[lab] = f"{d[k].mean():.3f} ± {d[k].std(ddof=1):.3f}"
+        R.append(r | {"Macro-F1 (pooled)": f"{P.loc[m, 'macro_f1_pooled']:.3f}"})
+    R.append({"Configuration": "Reference – uniform random guess", "Macro-F1": f"{ch:.3f}"})
+    St = pd.DataFrame({"Comparison": S["comparison"].map(LABEL), "Metric": "Macro-F1 (mean of 5 folds)", "Δ (pp)": (100 * S["delta"]).round(1), "95% CI (pp)": [f"[{100 * a:.1f}, {100 * b:.1f}]" for a, b in zip(S["ci_low"], S["ci_high"])],
+                       "Test": "paired day-swap permutation", "p": S["p"], "Holm p": S["p_holm"], "Bootstrap p (sensitivity)": S["p_boot"], "Effect size": [f"{d:.1f} pp; odds ratio {o:.2f}" for d, o in zip(100 * S["delta"], S["odds_ratio"])],
+                       "N / unit": [f"{n:,} windows / {k} home-days" for n, k in zip(S["n_windows"], S["n_days"])]})
+    return {"main_results": pd.DataFrame(R), "statistics": St}
+
+
+if __name__ == "__main__":
+    F, S, ch = pd.read_csv(E.RES / "metrics_fold.csv"), pd.read_csv(E.RES / "stats.csv"), chance()
+    performance(F, ch); forest(S)
+    out = {"roc_pr": roc_pr(), "ablation": ablation(S), **tables(F, S, ch)}
+    (E.RES / "tables").mkdir(exist_ok=True)
+    for k, d in out.items():
+        d.to_csv(E.RES / "tables" / f"{k}.csv", index=False, float_format="%.4f"); print(f"\n== {k}\n{d.round(3).to_string(index=False)}")
