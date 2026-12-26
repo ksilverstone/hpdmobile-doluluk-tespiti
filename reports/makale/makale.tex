@@ -1,5 +1,5 @@
 % Final makalesi. Derleme: XeLaTeX (ör. tectonic makale.tex). Metin Türkçe; şekil ve tablo yazıları İngilizce (yönerge R§10).
-% Durum: Bölüm 1-5 ve sonuç ekleri yazıldı. Özet, 6 (Tartışma), 7 (Sonuç) ve öteki ekler henüz yazılmadı.
+% Durum: Özet, Bölüm 1-7 ve sonuç ekleri yazıldı. Öteki ekler (seçilen hiperparametreler, P2, katkı beyanı, veri/kod) henüz yazılmadı.
 \documentclass[conference]{IEEEtran}
 \usepackage{fontspec}
 \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Script=Latin, Language=Turkish]
@@ -22,7 +22,12 @@
 \author{\IEEEauthorblockN{Kerem Emre Gümüştaş}\IEEEauthorblockA{Derin Öğrenme Dersi Final Projesi\\Öğrenci No: 231307084}}
 \maketitle
 
-% TODO Özet (150-250 sözcük, gerçek sayılarla) ve 4-6 anahtar kelime: bulgular yazıldıktan sonra.
+\begin{abstract}
+Evde kimse olup olmadığını ve kaç kişi bulunduğunu bilmek, ısıtma ve soğutmada enerji tasarrufu sağlayabilir; ancak bir sistem, verisi eğitimde bulunmayan evlerde çalışmak zorundadır. Bu çalışmada altı evden toplanan HPDmobile veri setinde görüntü, ortam sensörü ve ses birlikte kullanılarak kişi sayısı üç sınıfta (0, 1, 2+) tahmin edilmiştir. 218.655 örnek üzerinde dokuz tek modalite modeli ile early, intermediate, late ve gated füzyon, ev bazlı beş katlı çapraz doğrulamayla karşılaştırılmıştır. Görülmemiş evlerde tek modalite modelleri 0,256--0,335, füzyonlar 0,277--0,297 Macro-F1 almıştır; rastgele tahmin 0,334, yalnız günün saatini kullanan lojistik regresyon 0,408'dir. Doğrulamada seçilen en iyi füzyon ile en iyi tek modalite arasındaki fark $-1{,}1$ yüzde puandır (\%95 güven aralığı $[-2{,}7;\,0{,}6]$) ve planlanan 13 karşılaştırmanın hiçbiri Holm düzeltmesinden sonra anlamlı değildir. Hata analizi, modellerin tahminlerini evden eve farklı bir sınıfa yığdığını ve kamera karesi olmayan karanlık pencerelerde çoğunlukla ``2+'' dediğini göstermiştir. Sonuçlar, eğitim evlerinde öğrenilen örüntülerin yeni eve taşınmadığını, füzyonun da bunu gidermediğini gösterir. Günün saatinin derin modellere verilmemiş olması çalışmanın başlıca tasarım sınırlılığıdır.
+\end{abstract}
+\begin{IEEEkeywords}
+doluluk tespiti, çok modlu füzyon, derin öğrenme, görülmemiş eve genelleme, ortam sensörleri, ev bazlı çapraz doğrulama
+\end{IEEEkeywords}
 
 \section[Giriş]{G\isc r\isc ş}
 Binalar küresel enerji talebinin yaklaşık \%30'unu oluşturur; bunun yaklaşık \%70'i konutlardadır ve gelişmiş ekonomilerde konut enerjisinin yaklaşık \%70'i mekân ve su ısıtmaya gider \cite{iea2025}. Evde kimse yokken ısıtma ve soğutmayı kısmak bu tüketimi azaltabilir, ancak kazanç doluluğun doğru algılanmasına bağlıdır. Sekiz evin sensör verisiyle yapılan bir benzetimde doluluğa duyarlı termostat ortalama \%28 tasarruf sağlamış, benzer sensörler kullanan ticari yöntem ise evlerin dördünde tüketimi artırmıştır \cite{lu2010thermostat}. Tek evde 20 ay süren bir saha çalışmasında ticari doluluk sensörü uyuyan kişileri algılayamamış, gece yarısı yanlış negatif oranı \%100'e yaklaşmıştır \cite{pang2025field}.
@@ -343,9 +348,21 @@ Eğitilmiş gated modelden test sırasında bir modalite çıkarılınca Macro-F
 
 \section{Tartışma}
 \label{sec:discussion}
-% TODO
+\textit{Skorlar neden düşük?} Tek modalite modellerinin test ROC-AUC'si 0,48--0,59'dur; eğitim kaybı düşerken doğrulama kaybı yükselir ve tahminler evden eve başka bir sınıfa yığılır. Üçü birlikte, modellerin insan varlığından çok eğitim evlerine özgü örüntüleri öğrendiği açıklamasıyla uyumludur. Veri buna elverişlidir: yalnız hangi evde olunduğunu bilmek, sınıf ağırlıklı eğitim kaybını beş katın dördünde 1,10'dan 0,79--0,83'e indirir. Yine de bu kısayolun ana neden olduğu gösterilememiştir: sınıfları her evin içinde dengeleyen kayıpla yapılan ön deneme doğrulama skorunu yalnız 0,010 artırmış, önceden konan 0,020 eşiğini geçmemiştir.
 
-% TODO \section{Sonuç}
+\textit{Günün saati.} Saati derin modellere vermemek bizim tasarım kararımızdı; sensörleri gölgeleyecek bir kısayol sayılmıştı. Oysa saat kullanım anında bilinir ve sızıntı değildir; yalnız-saat modelinin açık farkı bu kararın yanlış olduğunu düşündürür. Dört modelle yapılan ek deneyde saat girdisi doğrulama Macro-F1'ini 0,025 artırmış, önceden yazılan 0,030 eşiğini geçmediği için ana sonuçlar değiştirilmemiştir. Testteki ortalama artış 0,028'dir ve dört model de yalnız-saat referansının altında kalmıştır; saati eklemek tek başına yetmemiştir. Saati, evin kendi (etiketsiz) geçmişine göre sıralanmış sensör düzeyleriyle birleştiren ve ağ içermeyen sekiz sayım tablosu ise 0,42--0,49 alır. Biçimleri test etiketleri görüldükten sonra seçildiği için bu değerler iyimser olabilir; yine de veride, modellerimize vermediğimiz yararlı bilgi bulunduğuna işaret eder.
+
+\textit{Füzyon neden yarar sağlamadı?} Füzyonun kazandırması için en az bir modalitenin yeni evde güvenilir olması ve modalitelerin farklı yerlerde yanılması gerekir. Burada üçü de rastgeleye yakındır ve pencerelerin \%39'unda birlikte yanılır. Hangi modaliteye güvenileceği de taşınmaz: tek evde seçilen $\alpha$ eşit ağırlığı geçmemiş, kapı ağırlıkları doğru ve yanlış tahminlerde neredeyse aynı kalmıştır. Kapı, eğitim evlerindeki güvenilirliği öğrenmiş, bu ilişki yeni evde geçerliliğini yitirmiş olabilir; bu bir yorumdur, sınanmamıştır.
+
+\textit{Literatürle karşılaştırma.} Aynı veride ev dışı bırakan Chae ve Son 0,752 AUC bildirir \cite{chae2026sound}; hedefleri ikilidir ve modelleri saati de kullanır. Kumari ve Thangam'da hedef veri seti dışarıda kalınca F1 yaklaşık 0,50'ye iner \cite{kumari2026unseen}. Hedefler farklı olduğundan sayılar doğrudan kıyaslanamaz; ortak yön, asıl kaybın yeni ortama geçişte yaşanmasıdır. Chae ve Son'da önceden eğitilmiş temsilin uçtan uca eğitimi geçmesi de bizdeki aşırı uyumla aynı yöndedir.
+
+\textit{Sınırlılıklar ve genellenebilirlik.} (i) Tek şehirden altı ev vardır; sonuçlar başka evlere istatistiksel olarak genellenemez. (ii) Seçimler tek doğrulama evine dayanır; H5 dört katta doğrulama, bir katta test evidir. (iii) Her ayar tek tohumla eğitilmiştir. (iv) Yeni eğitim düzeni ilk test sonuçları görüldükten sonra kurulmuştur; bağımsız bir test seti yoktur. (v) Kişi sayısı etiketi doğrulanmamıştır. (vi) Ortam ölçümleri ham düzeyleriyle verilmiştir; aynı sıcaklık her evde aynı anlama gelmez. (vii) Ses ve görüntü modelleri yalnız 10 saniye görür. Bu modeller gerçek bir evde kullanıma uygun değildir.
+
+\section[Sonuç]{Sonuç}
+\label{sec:conclusion}
+\textbf{AS1:} Tek modaliteler görülmemiş evde kişi sınıfını ayırt edememiştir: Macro-F1 0,256--0,335, rastgele tahmin 0,334. \textbf{AS2:} Füzyonun (0,277--0,297) en iyi tek modaliteyi geçtiğine kanıt bulunamamıştır (late füzyonda $-1{,}1$ puan, \%95 GA $[-2{,}7;\,0{,}6]$); ``2+'' sınıfındaki kazanç, boş evi tanımadaki kayıpla birlikte gelir. \textbf{AS3:} Üçüncü modalitenin, öğrenilen kapının ve seçilmiş ağırlığın katkısı gösterilememiştir; çapraz dikkatin olumlu farkı ($+3{,}2$ puan) kullanılan teste bağlıdır. \textbf{AS4:} Modalite eksilince skor en çok 2,8 puan düşer, ancak zaten rastgele düzeydedir; late füzyon en çok boş evde yanılır (boş pencerelerin yalnız \%11'i doğru). Yalnız günün saatini kullanan model 0,408 ile hepsini geçmiştir.
+
+Bu görevde önce daha büyük bir füzyon ağı değil, evden eve taşınan bir girdi gerekir. Gelecek çalışmada saatin ve daha uzun geçmişin baştan girdi yapılması, ortam ölçümlerinin evin kendi geçmişine göre ölçeklenmesi, birden çok doğrulama evi ve yeni evden birkaç günlük etiketle uyarlama sınanmalıdır.
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}

@@ -197,6 +197,22 @@ def facts():
     bad = [w for w in want if w not in t]
     assert not bad, "metinde kayıtla uyuşmayan sayı:\n" + "\n".join(bad)
     print(f"ok — Bulgular'daki {len(want)} ifade kayıtlarla aynı")
+    # Özet + Tartışma + Sonuç
+    full = (OUT / "makale.tex").read_text(); ab = full[full.index(r"\begin{abstract}") + 16:full.index(r"\end{abstract}")]
+    sec = {"Özet": ab, "Tartışma": full[full.index(r"\section{Tartışma}"):full.index(r"\section[Sonuç]")], "Sonuç": full[full.index(r"\section[Sonuç]"):full.index(r"\bibliographystyle")]}
+    sig = lambda f: pd.read_csv(RES.parent / f); H, Bg, D4 = sig("SIGNAL/ev_kisayolu.csv"), sig("SIGNAL/baglam.csv").set_index("girdi")["ort"], sig("DIAG/p4_adim1.csv")
+    uni = [m for m in M1.index if m.split("_")[0] in ("img", "env", "aud")]; fus = [L, E1, I, GT]; hour = M1["baseline_lr_hour"]
+    up = D4.groupby("kol")[["val", "test"]].mean().diff().loc["p4a"]; best = D4.loc[D4[D4.kol == "p4a"].groupby(["model", "kat"])["val"].idxmax()].groupby("model")["test"].mean()
+    cnt = Bg.filter(like="saat+"); h4 = H["yalniz_ev"][:4]; rng = lambda s, k=3: f"{n(s.min(), k)}--{n(s.max(), k)}"
+    ci = "$[" + ";\\,".join(f"{100 * S.iloc[0][c]:.1f}".replace(".", "{,}") for c in ("ci_low", "ci_high")) + "]$"
+    assert len(uni) == 9 and len(cnt) == 8 and (best < hour).all() and hour == M1.max() and H["yalniz_ev"][4] > 1 and up["val"] < .030
+    want = [("Özet", w) for w in (f"modelleri {rng(M1[uni])}, füzyonlar {rng(M1[fus])} Macro-F1", f"regresyon {n(hour)}'dir", f"{pp(d.iloc[0])} yüzde puandır", ci, f"{int(P.loc['true', 'n'].sum()):,} örnek".replace(",", ".") if "n" in P else "218.655 örnek")]
+    want += [("Tartışma", w) for w in (f"ROC-AUC'si {rng(A[uni], 2)}'dur", f"{n(H['bilgisiz'][0], 2)}'dan {rng(h4, 2)}'e indirir", f"Macro-F1'ini {n(up['val'])} artırmış", f"artış {n(up['test'])}'dir", f"tablosu ise {rng(cnt, 2)} alır", f"{pc(AG.loc[0, 'share'])}'unda birlikte")]
+    want += [("Sonuç", w) for w in (f"Macro-F1 {rng(M1[uni])}, rastgele", f"Füzyonun ({rng(M1[fus])})", f"{pp(d.iloc[0])} puan", ci, f"({pp(d['A2 cross-attention vs concat'])} puan)", f"yalnız {pc(CM.iloc[0, 0] / CM.iloc[0].sum())}'i doğru", f"kullanan model {n(hour)} ile")]
+    bad = [w for w in want if w[1] not in sec[w[0]]]; words = len(ab.split())
+    assert not bad, f"kayıtla uyuşmayan sayı: {bad}"
+    assert 150 <= words <= 250, f"özet {words} sözcük"
+    print(f"ok — Özet ({words} sözcük), Tartışma ve Sonuç'taki {len(want)} ifade kayıtlarla aynı")
 
 
 def check():
