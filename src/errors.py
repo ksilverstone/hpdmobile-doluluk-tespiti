@@ -153,6 +153,30 @@ def gates(t):
     return pd.DataFrame(R)
 
 
+def darkness(t):
+    """'Karanlık = 2+ kişi' kısayolu: kamera karesi olmayan ve olan pencerelerde 2+ sınıfının gerçek ve tahmin payı, ev ev."""
+    d = t.assign(frame=np.where(t["img_frac"] == 0, "none", "any")).groupby(["home", "frame"])
+    return pd.DataFrame({"n": d.size(), **{f"share_2plus_{n}": d[c].agg(lambda v: (v == 2).mean()) for n, c in
+                         [("true", "y"), ("late", "pred_late"), ("env_tcn", "pred_env_tcn"), ("img", "pred_img"), ("aud", "pred_aud")]}})
+
+
+def ranking(t):
+    """Her evin İÇİNDE sıralama gücü (ROC-AUC; 0,5 = bilgi yok) ve güvenin anlamı. AUC eşikten ve sınıf payından etkilenmez:
+    AUC yüksek ama doğruluk düşükse sorun yanlış eşiktir; AUC ≈ 0,5 ise model o evde ayırt edici bilgi bulamamıştır."""
+    auc = lambda y, p: E.roc_auc_score(y, p) if 0 < y.mean() < 1 else np.nan
+    R = []
+    for h, d in t.groupby("home"):
+        r, two = {"home": h, "n": len(d)}, d[d["y"] > 0]
+        for m in ("late", *MODS, "gated", "hour"):
+            r[f"auc_occupied_{m}"] = auc(d["y"] > 0, 1 - d[f"{m}_p0"])
+            r[f"auc_2plus_vs_1_{m}"] = auc(two["y"] == 2, two[f"{m}_p2"] - two[f"{m}_p1"]) if (two["y"] == 2).mean() >= .01 else np.nan
+        sure = d["conf"] >= .6
+        R.append(r | {"env_conf": d[[f"env_p{c}" for c in range(3)]].max(axis=1).mean(), "env_accuracy": (d["pred_env"] == d["y"]).mean(),
+                      "conf_right": d.loc[~d["wrong"], "conf"].mean(), "conf_wrong": d.loc[d["wrong"], "conf"].mean(),
+                      "n_conf60": sure.sum(), "acc_conf60": (~d.loc[sure, "wrong"]).mean(), "largest_pred_share": d["pred_late"].value_counts(normalize=True).max()})
+    return pd.DataFrame(R)
+
+
 def signals(t, ids, P):
     """Seçilen örneklerin ham içeriği + iki sayı: ses düzeyinin o evdeki yüzdelik sırası ve ortamın eğitim evlerinden uzaklığı."""
     R, X = [], {}
@@ -234,7 +258,8 @@ def fig_gates(t):
 def fig_cases(t, ids, X, C, name):
     """Hata kartları: her satır bir örnek; kareler, son 30 dk sıcaklık ve ışık, 10 sn ses, model olasılıkları ve gate."""
     fig = plt.figure(figsize=(12.5, 2.35 * len(ids)), layout="constrained")
-    G = fig.add_gridspec(len(ids), 9, width_ratios=[1] * 5 + [1.5, 1.5, 1.5, 2.6])
+    fig.get_layout_engine().set(hspace=.06)
+    G = fig.add_gridspec(len(ids), 9, width_ratios=[1.15] * 5 + [1.5, 1.5, 1.5, 2.3])
     for i, s in enumerate(ids):
         r, x = t.loc[s], X[s]
         n = len(x["img"])
@@ -247,12 +272,14 @@ def fig_cases(t, ids, X, C, name):
                 a.text(.5, .5, "no hub" if k >= n else "no frame", ha="center", va="center", fontsize=7, color=MUTED)
             a.set_xlabel(f"camera {k + 1}", fontsize=7)
             if k == 0:
-                a.set_title(f"({chr(97 + i)}) {s}  {r['ts']:%a %H:%M}   true: {NAME[r['y']]} → late: {NAME[r['pred_late']]} ({r['conf']:.2f})",
-                            loc="left", fontsize=9)
+                a.text(0, 1.1, f"({chr(97 + i)}) {s}  {r['ts']:%a %H:%M}   true: {NAME[r['y']]} → late: {NAME[r['pred_late']]} ({r['conf']:.2f})",
+                       transform=a.transAxes, fontsize=8, fontweight="bold").set_in_layout(False)   # uzun başlık sütunu genişletmesin
         m = np.arange(-D.ENV_LEN + 1, 1) / 6
         for j, (c, lab) in enumerate([(1, "Temperature (°C)"), (3, "Light (lux)")]):
             a = fig.add_subplot(G[i, 5 + j]); a.plot(m, x["env"][:, :, c], color=MUTED, lw=1.1)
             a.set_ylabel(lab, fontsize=7); a.tick_params(labelsize=7); a.set_xlabel("min (one line per hub)", fontsize=7)
+            if c == 3 and np.nanmax(x["env"][:, :, c], initial=0) == 0:
+                a.set_ylim(-.5, 10)                            # tümü 0 lux: eksen anlamsız ±0,04'e yakınlaşmasın
             if not np.isfinite(x["env"][:, :, c]).any():
                 a.text(.5, .5, "no data", transform=a.transAxes, ha="center", fontsize=7, color=MUTED)
         a = fig.add_subplot(G[i, 7]); a.plot(np.arange(80) / 8, x["aud"].reshape(n, 80, 10).mean(2).T, color=MUTED, lw=1.1)
@@ -275,7 +302,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     t = table()
     out = {"confusion_late": pd.crosstab(t["y"], t["pred_late"]), "by_condition": slices(t).set_index("slice"), "class_gain": class_gain(t).set_index("fusion"),
-           "class_shares": shares(t), "modality_agreement": agreement(t).set_index("fold"), "gates": gates(t).set_index("group"),
+           "class_shares": shares(t), "modality_agreement": agreement(t).set_index("fold"), "gates": gates(t).set_index("group"), "within_home": ranking(t).set_index("home"), "darkness": darkness(t),
            "error_types": t[t["wrong"]].groupby(["fold", "y", "pred_late"]).agg(n=("conf", "size"), median_conf=("conf", "median"))}
     fig_confusion(t); fig_shares(out["class_shares"]); fig_gates(t)
     P = D.load()
@@ -287,7 +314,7 @@ def main():
     fig_cases(t, ids[:5], X, C, "err_cases_typical"); fig_cases(t, ids[5:], X, C, "err_cases_confident")
     for k, d in out.items():
         d.to_csv(OUT / f"{k}.csv", float_format="%.4f")
-        print(f"\n== {k}\n{(d.T if k == 'cases' else d).round(3).to_string()}")
+        print(f"\n== {k}\n{(d.T if k in ('cases', 'within_home') else d).round(3).to_string()}")
 
 
 def check():
