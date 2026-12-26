@@ -1,5 +1,5 @@
 % Final makalesi. Derleme: XeLaTeX (ör. tectonic makale.tex). Metin Türkçe; şekil ve tablo yazıları İngilizce (yönerge R§10).
-% Durum: Özet, Bölüm 1-7 ve sonuç ekleri yazıldı. Öteki ekler (seçilen hiperparametreler, P2, katkı beyanı, veri/kod) henüz yazılmadı.
+% Durum: bütün bölümler ve ekler yazıldı.
 \documentclass[conference]{IEEEtran}
 \usepackage{fontspec}
 \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Script=Latin, Language=Turkish]
@@ -207,7 +207,7 @@ Eğitimler Google Colab'da NVIDIA L4 GPU ile, PyTorch kullanılarak yapılmışt
 \subsection{Hiperparametre Seçimi}
 Tek modalite modelleri ve early füzyon için dört öğrenme hızı denenmiştir. En iyi değer aralığın ucundaysa o katta bir adım daha denenmiştir. Kodlayıcılı füzyonlarda her kodlayıcı kendi seçilmiş hızını, yeni katmanlar $10^{-3}$'ü alır; hepsinin $\times1$ ve $\times0{,}3$ ölçekli iki ayarı karşılaştırılmıştır. Bu eşitsizlik tek modalite modellerinin lehine olabilir. Toplam 300 eğitim yaklaşık 31 GPU saati sürmüştür.
 
-Buradaki eğitim takvimi ikinci sürümdür. İlk turda öğrenme hızı takvimi, eğitimlerin gerçekte sürdüğünden uzun bir süreye kurulmuştu. Hata, ilk test sonuçları görüldükten sonra bulunmuş ve bütün modeller baştan eğitilmiştir. Yeni düzenin ana sonuç olacağı yeni eğitimden önce yazılı olarak kararlaştırılmıştır.
+Buradaki eğitim takvimi ikinci sürümdür. İlk turda öğrenme hızı takvimi, eğitimlerin gerçekte sürdüğünden uzun bir süreye kurulmuştu. Hata, ilk test sonuçları görüldükten sonra bulunmuş ve bütün modeller baştan eğitilmiştir. Yeni düzenin ana sonuç olacağı yeni eğitimden önce yazılı olarak kararlaştırılmıştır; ilk turun sonuçları Ek~\ref{app:extra}'dedir.
 
 \subsection{Ölçütler ve Referanslar}
 Ana ölçüt, beş katın Macro-F1 ortalamasıdır; sınıf payları evden eve değiştiği için doğruluk tek başına yanıltıcıdır. Bir katta örneklerin \%1'inden azını oluşturan sınıf o katın ortalamasına girmez; bu kural yalnız beşinci katı (H2+H6) etkiler ve orada 2+ sınıfı dışarıda kalır. Ek olarak doğruluk, dengeli doğruluk, ağırlıklı F1, ROC-AUC ve PR-AUC verilir. İki referans vardır: üç sınıfı eşit olasılıkla seçen rastgele tahmin ve yalnız günün saatini kullanan lojistik regresyon. Saat, derin modellerin girdisinde yoktur; bu karar Bölüm~\ref{sec:discussion}'da tartışılır.
@@ -350,7 +350,7 @@ Eğitilmiş gated modelden test sırasında bir modalite çıkarılınca Macro-F
 \label{sec:discussion}
 \textit{Skorlar neden düşük?} Tek modalite modellerinin test ROC-AUC'si 0,48--0,59'dur; eğitim kaybı düşerken doğrulama kaybı yükselir ve tahminler evden eve başka bir sınıfa yığılır. Üçü birlikte, modellerin insan varlığından çok eğitim evlerine özgü örüntüleri öğrendiği açıklamasıyla uyumludur. Veri buna elverişlidir: yalnız hangi evde olunduğunu bilmek, sınıf ağırlıklı eğitim kaybını beş katın dördünde 1,10'dan 0,79--0,83'e indirir. Yine de bu kısayolun ana neden olduğu gösterilememiştir: sınıfları her evin içinde dengeleyen kayıpla yapılan ön deneme doğrulama skorunu yalnız 0,010 artırmış, önceden konan 0,020 eşiğini geçmemiştir.
 
-\textit{Günün saati.} Saati derin modellere vermemek bizim tasarım kararımızdı; sensörleri gölgeleyecek bir kısayol sayılmıştı. Oysa saat kullanım anında bilinir ve sızıntı değildir; yalnız-saat modelinin açık farkı bu kararın yanlış olduğunu düşündürür. Dört modelle yapılan ek deneyde saat girdisi doğrulama Macro-F1'ini 0,025 artırmış, önceden yazılan 0,030 eşiğini geçmediği için ana sonuçlar değiştirilmemiştir. Testteki ortalama artış 0,028'dir ve dört model de yalnız-saat referansının altında kalmıştır; saati eklemek tek başına yetmemiştir. Saati, evin kendi (etiketsiz) geçmişine göre sıralanmış sensör düzeyleriyle birleştiren ve ağ içermeyen sekiz sayım tablosu ise 0,42--0,49 alır. Biçimleri test etiketleri görüldükten sonra seçildiği için bu değerler iyimser olabilir; yine de veride, modellerimize vermediğimiz yararlı bilgi bulunduğuna işaret eder.
+\textit{Günün saati.} Saati derin modellere vermemek bizim tasarım kararımızdı; sensörleri gölgeleyecek bir kısayol sayılmıştı. Oysa saat kullanım anında bilinir ve sızıntı değildir; yalnız-saat modelinin açık farkı bu kararın yanlış olduğunu düşündürür. Dört modelle yapılan ek deneyde (Tablo~\ref{tab:extra}) saat girdisi doğrulama Macro-F1'ini 0,025 artırmış, önceden yazılan 0,030 eşiğini geçmediği için ana sonuçlar değiştirilmemiştir. Testteki ortalama artış 0,028'dir ve dört model de yalnız-saat referansının altında kalmıştır; saati eklemek tek başına yetmemiştir. Saati, evin kendi (etiketsiz) geçmişine göre sıralanmış sensör düzeyleriyle birleştiren ve ağ içermeyen sekiz sayım tablosu ise 0,42--0,49 alır. Biçimleri test etiketleri görüldükten sonra seçildiği için bu değerler iyimser olabilir; yine de veride, modellerimize vermediğimiz yararlı bilgi bulunduğuna işaret eder.
 
 \textit{Füzyon neden yarar sağlamadı?} Füzyonun kazandırması için en az bir modalitenin yeni evde güvenilir olması ve modalitelerin farklı yerlerde yanılması gerekir. Burada üçü de rastgeleye yakındır ve pencerelerin \%39'unda birlikte yanılır. Hangi modaliteye güvenileceği de taşınmaz: tek evde seçilen $\alpha$ eşit ağırlığı geçmemiş, kapı ağırlıkları doğru ve yanlış tahminlerde neredeyse aynı kalmıştır. Kapı, eğitim evlerindeki güvenilirliği öğrenmiş, bu ilişki yeni evde geçerliliğini yitirmiş olabilir; bu bir yorumdur, sınanmamıştır.
 
@@ -368,9 +368,8 @@ Bu görevde önce daha büyük bir füzyon ağı değil, evden eve taşınan bir
 \bibliography{refs}
 
 \clearpage
-\onecolumn   % ekler tek sütun: geniş tablo ve şekiller başlığının altında kalsın
+\onecolumn\raggedbottom   % ekler tek sütun: geniş tablo ve şekiller başlığının altında kalsın
 \appendices
-% TODO öteki ekler: seçilen hiperparametreler, ilk eğitim turunun (P2) sonuçları, katkı beyanı, veri/kod erişimi
 \section{Model Ayarları}
 \label{app:settings}
 
@@ -380,6 +379,16 @@ Bu görevde önce daha büyük bir füzyon ağı değil, evden eve taşınan bir
 \label{tab:settings}
 \footnotesize
 \input{tables/settings}
+\end{table}
+
+Tablo~\ref{tab:hyper} her katta yalnız doğrulama evine bakılarak seçilen ayarı ve saklanan turu verir. En iyi öğrenme hızı bazı modellerde kattan kata 100 kat ve daha fazla değişmektedir; tek doğrulama eviyle yapılan seçim gürültülüdür.
+
+\begin{table}[H]
+\centering
+\encaption{Selected learning rate / kept epoch (1--20) per test fold. For fusions with encoders the entry is the scale applied to the learning rates inherited from the unimodal search.}
+\label{tab:hyper}
+\footnotesize
+\input{tables/hyper}
 \end{table}
 
 \section{Kat Sonuçları ve İstat\isc st\isc k Ayrıntıları}
@@ -410,6 +419,15 @@ Bu görevde önce daha büyük bir füzyon ağı değil, evden eve taşınan bir
 \encaption{Ablation differences in every fold.}
 \label{fig:ablation}
 \end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig8b_ablation_curves.pdf}
+\encaption{Training and validation curves of the ablation variants, drawn as in Fig.~\ref{fig:curves}.}
+\label{fig:ablcurves}
+\end{figure}
+
+Şekil~\ref{fig:ablcurves}'teki ablasyon modelleri de ana modellerle aynı davranışı gösterir: eğitim kaybı düşer, doğrulama kaybı düşmez.
 
 \section{Hata Örnekler\isc}
 \label{app:errors}
@@ -443,5 +461,36 @@ Bu görevde önce daha büyük bir füzyon ağı değil, evden eve taşınan bir
 \encaption{Most confident error of each true class (rows f--h of Table~\ref{tab:cases}).}
 \label{fig:cardsconf}
 \end{figure}
+
+\section{İlk Eğ\isc t\isc m Turu ve Ek Deneyler}
+\label{app:extra}
+İlk turda her model için iki öğrenme hızı denenmiş, eğitim en çok 15 tur sürmüş ve erken durdurulmuştur; öğrenme hızı takvimi bu yüzden çoğu eğitimde tamamlanmamıştır. Tablo~\ref{tab:first} iki turu karşılaştırır. Ana sonuç iki turda da aynıdır: hiçbir derin model yalnız-saat referansını geçmez ve skorlar rastgele düzeyin (0,334) çevresinde ya da altındadır. Modellerin sırası ise değişmiştir: ilk turun en iyisi olan ses PatchTST (0,344) ikinci turda 0,300 almıştır. Bu, tek bir modeli ``en iyi'' ilan etmenin güvenilir olmadığını gösterir.
+
+\begin{table}[H]
+\centering
+\encaption{Test Macro-F1 (mean of five folds) of the first training round and of the final results.}
+\label{tab:first}
+\footnotesize
+\input{tables/first_round}
+\end{table}
+
+Tablo~\ref{tab:extra} düşük skorların nedenini arayan ek deneyleri verir. Hepsi ilk turun test sonuçları görüldükten sonra tasarlanmış, karar kuralları ise her deneyden önce yazılmıştır. Hiçbiri kuralını bütünüyle sağlamadığı için ana sonuçları değiştirmemiştir. Aynı evlerin hem eğitimde hem testte bulunduğu ilk deney ana sonuçlarla karşılaştırılamaz; tek modalitelerin tanıdık evde de zayıf olduğunu gösterir.
+
+\begin{table}[H]
+\centering
+\encaption{Additional experiments with rules fixed in advance. Val.\ results are Macro-F1 differences on the validation home against the same runs without the change.}
+\label{tab:extra}
+\footnotesize
+\input{tables/extra}
+\end{table}
+
+\section{Katkı Beyanı, Ver\isc\ ve Kod Er\isc ş\isc m\isc}
+\label{app:access}
+\textbf{Katkı beyanı.} Proje tek kişiliktir; çalışmanın bütün aşamalarının sorumluluğu Kerem Emre Gümüştaş'a aittir.
+
+\textbf{Veri.} HPDmobile \cite{jacoby2021dataset} figshare'de CC0 lisansıyla açıktır: \url{https://figshare.com/collections/_/5364449}. Bu çalışmada yeni veri toplanmamıştır.
+
+\textbf{Kod ve sonuçlar.} Veri hazırlama, eğitim, değerlendirme, istatistik ve şekil kodları ile sonuç tabloları \url{https://github.com/ksilverstone/hpdmobile-doluluk-tespiti} adresindedir. Tasarım kararları, karar kuralları ve sonuçlar tarihleriyle birlikte aynı deponun deney günlüğünde (\texttt{docs/DENEY\_GUNLUGU.md}) kayıtlıdır.
+% TODO Drive teslim klasörünün bağlantısı (R§12.1 makalede istiyor): klasör açılınca buraya
 
 \end{document}

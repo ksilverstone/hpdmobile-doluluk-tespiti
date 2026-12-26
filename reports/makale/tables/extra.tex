@@ -1,0 +1,13 @@
+% src/paper_tables.py üretir, elle değiştirme
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.0in}>{\raggedright\arraybackslash}p{1.75in}l>{\raggedright\arraybackslash}p{1.05in}>{\raggedright\arraybackslash}p{1.5in}>{\raggedright\arraybackslash}p{0.7in}@{}}
+\toprule
+Experiment & Change and scope & Score & Rule written before & Result & Decision \\
+\midrule
+Same-home test & All 6 homes in training; test: last 20\% of each home & Test & $\geq 0.395$ (random + 0.10) & Image 0.348, env. 0.370, audio 0.353; gated 0.415, early 0.448 & Unimodal: not met \\
+Home-wise scaling & Each home scaled with its own unlabelled statistics; 35 runs & Val. & $\geq +0.020$ & $+0.0196$ per run, $+0.021$ per model & Borderline, not adopted \\
+30 min history & Image and audio see 30 min instead of 10 s; 25 runs & Val. & $\geq +0.030$ and $\geq$ random + 0.05 & Audio $+0.020$, early $+0.034$, image $+0.043$; level below the limit & Not met \\
+Home-balanced loss & Classes balanced inside every training home; 4 models & Val. & $\geq +0.020$ & $+0.010$ & Not met \\
+Hub shuffling & Random hub order in training; 4 models & Val. & $\geq +0.020$ & $+0.004$ & Not met \\
+Hour of day & Hour given to 4 deep models; 40 runs & Val. & $\geq +0.030$ & $+0.025$ (test $+0.028$) & Not met \\
+\bottomrule
+\end{tabular}

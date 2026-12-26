@@ -133,6 +133,70 @@ def fold_results():
           [n if n == "rule" else [n[1], *(f"{v:.3f}" for v in (*d.loc[n[0]], d.loc[n[0]].mean(), d.loc[n[0]].std(ddof=1)))] for n in names])
 
 
+def journal(no):
+    """Deney günlüğünün bir satırı. İlk turun (P2) dosyaları Drive'da olduğu için o sayılar buradan okunur."""
+    return next(l for l in (ROOT / "docs" / "DENEY_GUNLUGU.md").read_text().splitlines() if l.startswith(f"| {no} "))
+
+
+def sci(v):
+    """0.0003 → 3e-4 (LaTeX)."""
+    m, e = f"{v:.0e}".split("e"); return rf"${m}\cdot10^{{{int(e)}}}$"
+
+
+def hyper():
+    """Ek: her katta doğrulama evinde seçilen öğrenme hızı (füzyonda ölçek, late'te ağırlık) ve saklanan epoch (1'den sayılır)."""
+    T, R, rows = "img+env+aud", RES / "runs", []
+    def line(m, name):
+        ch, o = json.loads((R / f"{m}.selected.json").read_text()), []
+        for k in range(5):
+            r = json.loads((R / f"{m}@hp{ch[str(k)]}" / f"fold{k}.json").read_text()); ep = max(r["history"], key=lambda e: e["val_macro_f1"])["epoch"] + 1
+            o.append(f"{sci(r['lr']) if not isinstance(r['lr'], dict) else {.001: r'$\times 1$', .0003: r'$\times 0.3$'}[round(r['lr']['fusion_layers'], 6)]} / {ep}")
+        rows.append([name, *o])
+    for mod, lab, archs in (("img", "Image", ("resnet50", "vit_small", "swin_tiny")), ("env", "Env.", ("tcn", "patchtst", "tst")), ("aud", "Audio", ("tcn", "patchtst", "tst"))):
+        for a in archs:
+            line(f"{mod}_{a}", f"{lab} -- {NAME[a]}")
+        rows.append("rule")
+    for m, name in ((f"fuse_early-{T}", "Early"), (f"fuse_intermediate-{T}", "Intermediate"), (f"fuse_gated-{T}", "Gated"), ("fuse_gated-env+aud", "Gated, env. + audio"), ("fuse_gated-img+aud", "Gated, image + audio"),
+                    ("fuse_gated-img+env", "Gated, image + env."), (f"fuse_concat-{T}", "Concatenation"), (f"fuse_gated_fixed-{T}", "Fixed gate")):
+        line(m, name)
+    al = json.loads((R / f"late-{T}.alpha.json").read_text())["alpha_per_fold"]
+    rows += ["rule", ["Late, $\\alpha$ image / env. / audio", *(" / ".join(f"{al[str(k)][q]:.2f}" for q in ("img", "env", "aud")) for k in range(5))]]
+    write("hyper", "@{}lccccc@{}", ["Configuration", "H1", "H3", "H4", "H5", "H2+H6"], rows)
+
+
+def first_round():
+    """Ek: ilk eğitim turu (P2) ile ana sonuçlar (P3), test Macro-F1. P2 günlükten (G-33, G-37), P3 metrics_fold.csv'den."""
+    T = "img+env+aud"; M1 = pd.read_csv(RES / "metrics_fold.csv").groupby("model_id")["macro_f1"].mean(); a, b = journal("G-33"), journal("G-37")
+    b = b[b.index("P2'nin eksikleri"):]
+    get = lambda s, k: tuple(float(v.replace(",", ".")) for v in re.search(rf"(?<![\w~]){k} (0,\d+)\*{{0,2}} ?/ ?\*{{0,2}}(0,\d+)", s).groups())
+    L = [(a, f"{m}_{x}", f"{m}_{x}", f"{lab} -- {NAME[x]}") for m, lab, xs in (("img", "Image", ("resnet50", "vit_small", "swin_tiny")), ("env", "Env.", ("tcn", "patchtst", "tst")), ("aud", "Audio", ("tcn", "patchtst", "tst"))) for x in xs]
+    L += [(b, k, m, n) for k, m, n in (("early", f"fuse_early-{T}", "Fusion -- Early"), ("intermediate", f"fuse_intermediate-{T}", "Fusion -- Intermediate"), ("late", f"late-{T}", "Fusion -- Late"), ("gated", f"fuse_gated-{T}", "Fusion -- Gated"),
+                                       ("concat", f"fuse_concat-{T}", "Concatenation"), ("gated_fixed", f"fuse_gated_fixed-{T}", "Fixed gate"), ("late_fixed", f"late_fixed-{T}", "Late, equal weights"))]
+    L += [(a, "baseline_lr_hour", "baseline_lr_hour", "Hour-only LR")]
+    d = {n: (*get(s, k), M1[m]) for s, k, m, n in L}; rows = [[n, f"{v[1]:.3f}", f"{v[2]:.3f}", f"{float(f'{v[2]:.3f}') - v[1]:+.3f}".replace("-", "$-$"), f"{v[0]:.3f}"] for n, v in d.items()]
+    for i in (16, 13, 9, 6, 3):
+        rows.insert(i, "rule")
+    write("first_round", "@{}lcccc@{}", ["Configuration", "First round", "Final", "Change", "First round, pooled"], rows)
+    return d
+
+
+EXTRA = [  # (deney, değişiklik ve kapsam, ölçü, önceden yazılan kural, sonuç, karar, günlük satırı, günlükte aynen bulunması gereken sayılar)
+    ("Same-home test", "All 6 homes in training; test: last 20\\% of each home", "Test", "$\\geq 0.395$ (random + 0.10)", "Image 0.348, env. 0.370, audio 0.353; gated 0.415, early 0.448", "Unimodal: not met", "G-37", ["ResNet-50 0,348", "ses PatchTST 0,353", "env TCN 0,370", "gated 0,415", "early 0,448", "(0,395)"]),
+    ("Home-wise scaling", "Each home scaled with its own unlabelled statistics; 35 runs", "Val.", "$\\geq +0.020$", "$+0.0196$ per run, $+0.021$ per model", "Borderline, not adopted", "G-37", ["35 koşunun ortalaması +0,0196", "4 modelin ortalaması +0,021"]),
+    ("30 min history", "Image and audio see 30 min instead of 10 s; 25 runs", "Val.", "$\\geq +0.030$ and $\\geq$ random + 0.05", "Audio $+0.020$, early $+0.034$, image $+0.043$; level below the limit", "Not met", "G-40", ["(+0,020, 3/5", "(+0,034, 4/5", "(+0,043, 5/5", "Hiçbir model kuralı geçmedi"]),
+    ("Home-balanced loss", "Classes balanced inside every training home; 4 models", "Val.", "$\\geq +0.020$", "$+0.010$", "Not met", "G-44", ["p3a→p3b ort. +0,010 (eşik +0,02)"]),
+    ("Hub shuffling", "Random hub order in training; 4 models", "Val.", "$\\geq +0.020$", "$+0.004$", "Not met", "G-44", ["p3b→p3c ort. +0,004"]),
+    ("Hour of day", "Hour given to 4 deep models; 40 runs", "Val.", "$\\geq +0.030$", "$+0.025$ (test $+0.028$)", "Not met", "G-54", ["+0,025, gereken +0,030", "ort. +0,028"]),
+]
+
+
+def extra():
+    """Ek: ana sonuçlara girmeyen ek deneyler, önceden yazılan kurallarıyla. Sayılar günlükteki satırda aranır."""
+    for r in EXTRA:
+        assert all(s in journal(r[6]) for s in r[7]), f"günlükle uyuşmuyor: {r[0]}"
+    write("extra", "@{}" + "".join(c if c == "l" else rf">{{\raggedright\arraybackslash}}p{{{c}in}}" for c in ("1.0", "1.75", "l", "1.05", "1.5", "0.7")) + "@{}", ["Experiment", "Change and scope", "Score", "Rule written before", "Result", "Decision"], [r[:6] for r in EXTRA])
+
+
 WHY = {"H1_044550": "Night; audio within the quietest 5\\% of the home", "H3_170010": "Image was right but had weight 0.05 in late fusion", "H4_113484": "Dark, no camera frame", "H5_010332": "Dark, no camera frame",
        "H6_215868": "Dark, no camera frame", "H6_178974": "Loud empty home; one audio hub working", "H6_163512": "Image was right but had weight 0 in late fusion", "H4_089406": "Light 7.7 SD from the training homes; all modalities wrong"}
 
@@ -233,9 +297,11 @@ def check():
     for k, e in env:
         stack.append(e) if k == "begin" else (_ for _ in ()).throw(AssertionError(e)) if stack.pop() != e else None
     assert not stack
+    todo = [l.strip() for l in (OUT / "makale.tex").read_text().splitlines() if "TODO" in l]
+    print("EKSİK:", *todo, sep="\n  ") if todo else None
     print(f"ok — {len(bib)} kaynak, {len(files)} şekil/tablo dosyası, ~{len(re.sub(r'\\\\[a-zA-Z]+|[{}$&]', ' ', t).split())} sözcük")
 
 
 if __name__ == "__main__":
-    for f in (dataset, folds, settings, main_results, ablation, statistics, fold_results, cases, facts, check):
+    for f in (dataset, folds, settings, main_results, ablation, statistics, fold_results, hyper, first_round, extra, cases, facts, check):
         f()

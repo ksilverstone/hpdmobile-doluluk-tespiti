@@ -1,0 +1,29 @@
+% src/paper_tables.py üretir, elle değiştirme
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Configuration & First round & Final & Change & First round, pooled \\
+\midrule
+Image -- ResNet-50 & 0.291 & 0.312 & +0.021 & 0.285 \\
+Image -- ViT-S/16 & 0.223 & 0.271 & +0.048 & 0.220 \\
+Image -- Swin-T & 0.221 & 0.256 & +0.035 & 0.224 \\
+\midrule
+Env. -- TCN & 0.303 & 0.307 & +0.004 & 0.283 \\
+Env. -- PatchTST & 0.307 & 0.293 & $-$0.014 & 0.361 \\
+Env. -- TST & 0.339 & 0.295 & $-$0.044 & 0.302 \\
+\midrule
+Audio -- TCN & 0.309 & 0.296 & $-$0.013 & 0.351 \\
+Audio -- PatchTST & 0.344 & 0.300 & $-$0.044 & 0.431 \\
+Audio -- TST & 0.303 & 0.335 & +0.032 & 0.391 \\
+\midrule
+Fusion -- Early & 0.303 & 0.295 & $-$0.008 & 0.313 \\
+Fusion -- Intermediate & 0.249 & 0.292 & +0.043 & 0.248 \\
+Fusion -- Late & 0.335 & 0.297 & $-$0.038 & 0.333 \\
+Fusion -- Gated & 0.279 & 0.277 & $-$0.002 & 0.291 \\
+\midrule
+Concatenation & 0.286 & 0.261 & $-$0.025 & 0.281 \\
+Fixed gate & 0.285 & 0.276 & $-$0.009 & 0.291 \\
+Late, equal weights & 0.331 & 0.301 & $-$0.030 & 0.332 \\
+\midrule
+Hour-only LR & 0.408 & 0.408 & +0.000 & 0.407 \\
+\bottomrule
+\end{tabular}
