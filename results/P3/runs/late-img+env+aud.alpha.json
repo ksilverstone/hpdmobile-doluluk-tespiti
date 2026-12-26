@@ -1,0 +1,61 @@
+{
+ "models": [
+  "img:best",
+  "env:best",
+  "aud:best"
+ ],
+ "encoders_per_fold": {
+  "0": {
+   "img": "resnet50",
+   "env": "tcn",
+   "aud": "patchtst"
+  },
+  "1": {
+   "img": "vit_small",
+   "env": "tcn",
+   "aud": "tcn"
+  },
+  "2": {
+   "img": "vit_small",
+   "env": "tcn",
+   "aud": "patchtst"
+  },
+  "3": {
+   "img": "vit_small",
+   "env": "tcn",
+   "aud": "tcn"
+  },
+  "4": {
+   "img": "vit_small",
+   "env": "tcn",
+   "aud": "patchtst"
+  }
+ },
+ "alpha_per_fold": {
+  "0": {
+   "img": 0.9,
+   "env": 0.1,
+   "aud": 0.0
+  },
+  "1": {
+   "img": 0.05,
+   "env": 0.15,
+   "aud": 0.8
+  },
+  "2": {
+   "img": 0.2,
+   "env": 0.3,
+   "aud": 0.5
+  },
+  "3": {
+   "img": 0.6,
+   "env": 0.2,
+   "aud": 0.2
+  },
+  "4": {
+   "img": 0.0,
+   "env": 0.45,
+   "aud": 0.55
+  }
+ }
+}

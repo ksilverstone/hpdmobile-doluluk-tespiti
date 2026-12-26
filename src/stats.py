@@ -1,6 +1,7 @@
 """İstatistik testleri (yönerge R§9): modeller arasındaki fark gerçek mi, yoksa günlerin şansı mı?
 
     RESULTS_DIR=results/P3 python src/stats.py          → results/P3/stats.csv (+ ekran tablosu)
+    RESULTS_DIR=results/P3 python src/stats.py --calib  iki p'nin yanlış alarm oranı, gerçek hata yapısıyla (~1 dk)
     python src/stats.py --check                         sahte veriyle öz-denetim (~1 dk)
 
 Girdi yalnız kayıtlı test tahminleridir (oof/<model>.csv); model çalıştırılmaz. baseline_lr_hour.csv P2/oof'tan alınır
@@ -11,7 +12,10 @@ Girdi yalnız kayıtlı test tahminleridir (oof/<model>.csv); model çalıştır
    ölçülür, fark her tekrarda yeniden hesaplanır. Farkların ortadaki %95'i güven aralığıdır.
 2) Gün takas testi (eşleştirilmiş permütasyon, 2000 tekrar) → p. "İki model aynı" doğruysa bir günün tahminlerini iki
    model arasında değiş tokuş etmek bir şey bozmaz. Rastgele günler takas edilir; p = bu takaslarda en az gördüğümüz
-   kadar büyük bir farkın çıkma oranı. Sahte veride yanlış alarmı %5'e bootstrap p'sinden daha yakın (0,051 / 0,066).
+   kadar büyük bir farkın çıkma oranı. Karar p'si budur (G-55'te, gerçek farklar görülmeden seçildi).
+   Sonradan görülen kusuru (G-56): iki modelin hata türleri çok farklıysa test fazla temkinlidir (yanlış alarm %5 yerine
+   ~%1), yani gerçek bir farkı kaçırabilir. Bootstrap ise biraz gevşektir (%6–8). Bu yüzden p_boot sütunu da verilir;
+   ikisi ayrışırsa sonuç "yönteme bağlı" yazılır. Ölçüm: --calib.
 3) McNemar: aynı örnekte "biri doğru, öteki yanlış" sayılarını (b, c) karşılaştırır. Klasik hali bağımsız örnek ister;
    bizde bu şart sağlanmaz ve p yapay olarak küçülür. Yanına gün bazında kümelenmiş hali yazılır. İkisi de keşifseldir.
 4) Holm: aynı ailede birden çok test yapılınca şansa 'anlamlı' çıkma riskini düzeltir.
@@ -26,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 from scipy.stats import binomtest, norm
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -121,6 +126,11 @@ def p_swap(Ca, Cb, bl, rng, b=B):
     return ((np.abs(d) >= abs(obs) - 1e-12).sum() + 1) / (b + 1)
 
 
+def p_boot(d):
+    """Bootstrap farklarından iki yönlü p: farkın 0'ın öbür tarafına düşme sıklığı × 2 (duyarlılık sütunu)."""
+    return min(1.0, 2 * (min((d <= 0).sum(), (d >= 0).sum()) + 1) / (len(d) + 1))
+
+
 def mcnemar(ok_a, ok_b, code, n):
     """b = yalnız A doğru, c = yalnız B doğru. Klasik (kesin binom) p ve gün kümeli p: z = Σd / √Σd², d = günün b − c'si."""
     x, y = ok_a & ~ok_b, ~ok_a & ok_b
@@ -155,7 +165,7 @@ def compare(a, b, ts, seed=0):
         (fa, pa), (fb, pb) = score(Ca, bl), score(Cb, bl)
         q = np.quantile(Pa - Pb, [.025, .975])
         n10, n01, p_mc, p_cl = mcnemar(a["y_pred"].to_numpy() == y, b["y_pred"].to_numpy() == y, code, len(bl))
-        out = {"f1_A": fa.mean(), "f1_B": fb.mean(), "delta": fa.mean() - fb.mean(), "ci_low": lo, "ci_high": hi, "p": p_swap(Ca, Cb, bl, np.random.default_rng(seed)),
+        out = {"f1_A": fa.mean(), "f1_B": fb.mean(), "delta": fa.mean() - fb.mean(), "ci_low": lo, "ci_high": hi, "p": p_swap(Ca, Cb, bl, np.random.default_rng(seed)), "p_boot": p_boot(d),
                "delta_sd_folds": (fa - fb)[0].std(ddof=1), "folds_up": int(((fa - fb)[0] > 0).sum()),
                "delta_pooled": (pa - pb)[0], "pooled_low": q[0], "pooled_high": q[1],
                "mcnemar_b": n10, "mcnemar_c": n01, "odds_ratio": n10 / max(n01, 1), "p_mcnemar_naive": p_mc, "p_mcnemar_day": p_cl,
@@ -163,16 +173,45 @@ def compare(a, b, ts, seed=0):
     return out
 
 
+def times():
+    return pd.read_parquet(D.PACK / "meta.parquet", columns=["sample_id", "ts"]).set_index("sample_id")["ts"]
+
+
+def calibrate(only=("H1 best", "gated vs", "A2", "A3", "all vs env+audio", "all vs image+audio"), n=250, b=300):
+    """Gerçekte fark YOKKEN testler ne sıklıkta 'fark var' diyor? Gerçek iki model alınır; düşük skorlunun hatalarının küçük
+    bir payı düzeltilerek skorları eşitlenir (hata türleri farklı kalır). Bu günlerden n yeni veri seti çekilip sınanır."""
+    rng = np.random.default_rng(0)
+    for _, name, a, b_ in PAIRS:
+        if not name.startswith(only):
+            continue
+        A, Bm = read(a), read(b_)
+        code, bl = blocks(A, pd.Series(times().loc[A["sample_id"]].to_numpy()))
+        lo, hi = sorted((confusion(A["y_true"].to_numpy(), m["y_pred"].to_numpy(), code, len(bl)) for m in (A, Bm)),
+                        key=lambda C: score(C, bl)[0].mean())
+        fix = lambda t: (1 - t) * lo + t * lo.sum(-1, keepdims=True) * np.eye(3)
+        eq = fix(brentq(lambda t: score(fix(t), bl)[0].mean() - score(hi, bl)[0].mean(), 0, 1))
+        hit = np.zeros(2)
+        for _ in range(n):
+            ix = np.empty(len(bl), int)
+            for g in bl.groupby("home").groups.values():
+                ix[g] = rng.choice(g, len(g))
+            W = draw(bl, rng, b)
+            d = score(eq[ix], bl, W)[0].mean(-1) - score(hi[ix], bl, W)[0].mean(-1)
+            hit += [p_swap(eq[ix], hi[ix], bl, rng, b) < .05, p_boot(d) < .05]
+        print(f"{name:34} yanlış alarm (hedef 0,05): gün takas {hit[0] / n:.3f}  bootstrap {hit[1] / n:.3f}")
+
+
 def main():
-    meta = pd.read_parquet(D.PACK / "meta.parquet", columns=["sample_id", "ts"]).set_index("sample_id")["ts"]
+    meta = times()
     M = {m: read(m) for m in dict.fromkeys(m for _, _, a, b in PAIRS for m in (a, b))}
     for m, d in M.items():                   # her test penceresi her modelde tam bir kez tahmin edilmiş olmalı
         assert len(d) == len(meta) and d["sample_id"].is_unique, f"{m}: {len(d)} satır, {len(meta)} olmalı"
     ts = pd.Series(meta.loc[M[BEST_UNI]["sample_id"]].to_numpy())
     S = pd.DataFrame([{"family": f, "comparison": n, "A": a, "B": b, **compare(M[a], M[b], ts)} for f, n, a, b in PAIRS])
     S.insert(S.columns.get_loc("p") + 1, "p_holm", S.groupby("family")["p"].transform(holm))
+    S.insert(S.columns.get_loc("p_boot") + 1, "p_boot_holm", S.groupby("family")["p_boot"].transform(holm))
     S.to_csv(E.RES / "stats.csv", index=False, float_format="%.5g")
-    show = ["family", "comparison", "f1_A", "f1_B", "delta", "ci_low", "ci_high", "p", "p_holm", "folds_up", "ci3_low", "ci3_high",
+    show = ["family", "comparison", "f1_A", "f1_B", "delta", "ci_low", "ci_high", "p", "p_holm", "p_boot", "p_boot_holm", "folds_up", "ci3_low", "ci3_high",
             "delta_pooled", "odds_ratio", "p_mcnemar_day"]
     print(S[show].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     return S
@@ -220,4 +259,4 @@ def check():
 
 
 if __name__ == "__main__":
-    check() if sys.argv[1:] == ["--check"] else main()
+    {"--check": check, "--calib": calibrate}.get(sys.argv[1] if sys.argv[1:] else "", main)()
