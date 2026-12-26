@@ -100,25 +100,25 @@ opts = lambda F, m, k: " / ".join(str(F[m, a][k]) for a in ARCH[m])
 
 def overall(F):
     """Fig. 3: üç girdi → ön işleme → modalite başına üç aday kodlayıcı → dört füzyondan biri → sınıf."""
-    fig, ax = canvas(3.4)
+    fig, ax = canvas(2.85)
     c, s, _ = F["mosaic"]
     raw = {"img": "up to 5 hubs, 32 × 32 px\n1 gray frame per window", "env": f"up to 5 hubs × 5 sensors\nlast 30 min ({D.ENV_LEN} steps)", "aud": "up to 5 hubs × 800 values\n10 s sound envelope"}
     pre = {"img": f"3 × 3 mosaic of hubs\n{c} × {s} × {s}", "env": f"values + mask\n{F['ts']['env'][0]} × {F['ts']['env'][1]}", "aud": f"log1p, values + mask\n{F['ts']['aud'][0]} × {F['ts']['aud'][1]}"}
     enc = {"img": "ResNet-50 | ViT-S/16 | Swin-T\n(ImageNet pre-trained)", "env": "TCN | PatchTST | TST\n(from scratch)", "aud": "TCN | PatchTST | TST\n(from scratch)"}
     for x, t in [(.72, "Input (per 10 s window)"), (2.06, "Preprocessing"), (3.58, "Encoder (3 candidates)"), (5.12, "Fusion (one of four)"), (6.55, "Output")]:
-        note(ax, x, 3.22, t, fontsize=7, color=INK)
-    for m, y in zip(ROWS, (2.65, 1.8, .95)):
+        note(ax, x, 2.72, t, fontsize=7, color=INK)
+    for m, y in zip(ROWS, (2.3, 1.6, .9)):
         a = box(ax, .72, y, 1.3, .6, NAME[m], raw[m], m)
         b = box(ax, 2.06, y, 1.14, .6, "z-score", pre[m], m)
         e = box(ax, 3.58, y, 1.72, .6, f"{NAME[m]} encoder", enc[m], m)
         arrow(ax, (a[1], y), (b[0], y), m); arrow(ax, (b[1], y), (e[0], y), m)
         arrow(ax, (e[1], y), (4.62, y), m)
-    ax.add_patch(FancyBboxPatch((4.62, .65), 1.0, 2.3, boxstyle="round,pad=0,rounding_size=0.05", fc="#2b2a28", ec=INK, zorder=2))
-    for y, t in zip((2.57, 2.05, 1.53, 1.01), ("Early*\n(Fig. 4)", "Intermediate\n(Fig. 5)", "Late\n(Fig. 6)", "Gated\n(Fig. 7)")):
+    ax.add_patch(FancyBboxPatch((4.62, .6), 1.0, 2.0, boxstyle="round,pad=0,rounding_size=0.05", fc="#2b2a28", ec=INK, zorder=2))
+    for y, t in zip((2.3, 1.83, 1.37, .9), ("Early*\n(Fig. 4)", "Intermediate\n(Fig. 5)", "Late\n(Fig. 6)", "Gated\n(Fig. 7)")):
         ax.text(5.12, y, t, color="white", ha="center", va="center", fontsize=7, fontweight="bold", zorder=3)
-    o = box(ax, 6.55, 1.8, 1.02, .82, "Occupancy", "softmax over\n0 / 1 / 2+ people")
-    arrow(ax, (5.62, 1.8), (o[0], 1.8))
-    note(ax, 3.58, .25, "z-score statistics are fitted on the training homes only.  The encoder used in fusion is selected per fold on the validation home.\n"
+    o = box(ax, 6.55, 1.6, 1.02, .82, "Occupancy", "softmax over\n0 / 1 / 2+ people")
+    arrow(ax, (5.62, 1.6), (o[0], 1.6))
+    note(ax, 3.58, .24, "z-score statistics are fitted on the training homes only.  The encoder used in fusion is selected per fold on the validation home.\n"
                         f"*Early fusion joins hand-crafted low-level features before any encoder.  Early, intermediate and gated fusion are trained with\n"
                         f"modality dropout: each modality is hidden with probability {F['drop']}, at most one at a time.", linespacing=1.35)
     save(fig, "fig3_overall_architecture")

@@ -1,16 +1,21 @@
 % Final makalesi. Derleme: XeLaTeX (ör. tectonic makale.tex). Metin Türkçe; şekil ve tablo yazıları İngilizce (yönerge R§10).
-% Durum: Bölüm 1-4 yazıldı. Özet, 5 (Bulgular), 6 (Tartışma), 7 (Sonuç) ve ekler henüz yazılmadı.
+% Durum: Bölüm 1-5 ve sonuç ekleri yazıldı. Özet, 6 (Tartışma), 7 (Sonuç) ve öteki ekler henüz yazılmadı.
 \documentclass[conference]{IEEEtran}
 \usepackage{fontspec}
 \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Script=Latin, Language=Turkish]
 \usepackage[turkish,shorthands=off]{babel}
 \addto\captionsturkish{\renewcommand{\figurename}{Fig.}\renewcommand{\tablename}{TABLE}\renewcommand{\refname}{Kaynaklar}}
-\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,url,cite}
+\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,float,url,cite}
+\setlength{\textfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{3pt}
 \graphicspath{{../figures/final/}}
 % İngilizce altyazılar: Türkçe küçük-büyük harf kuralı (i→İ) İngilizce sözcüklere uygulanmasın
 \newcommand{\encaption}[1]{\caption[#1]{{\addfontfeatures{Language=Default}#1}}}
 % Yazı tipi küçük büyük harfte "i"yi noktasız çizer (GIRIŞ); noktalı harfi başlıklara elle koyarız
-\newcommand{\isc}{{\XeTeXglyph\XeTeXglyphindex"idotaccent.sc" }}
+\DeclareRobustCommand{\isc}{{\XeTeXglyph\XeTeXglyphindex"idotaccent.sc" }}
 
 \begin{document}
 \title{Görülmemiş Evlerde Çok Modlu Doluluk Tespiti:\\Görüntü, Ortam ve Ses Füzyonunun Ev Bazlı Değerlendirilmesi}
@@ -141,14 +146,6 @@ Girdi, beş kutunun 10 saniyelik zarfı ve maskeleridir ($800\times10$). Mimaril
 \subsubsection{PatchTST} 40 adımlık (0,5 saniye) parçalar kullanır.
 \subsubsection{TST} Dikkat maliyeti dizinin uzunluğunun karesiyle arttığı için önce dörtlü ortalama havuzlama uygular; 200 parça kalır.
 
-\begin{table*}[t]
-\centering
-\encaption{Model settings. Learning rates show the searched range; ``inherited'' means the rate selected for each encoder in the unimodal search. Parameter counts vary with the encoder selected per fold.}
-\label{tab:settings}
-\footnotesize
-\input{tables/settings}
-\end{table*}
-
 \subsection{Füzyon Yöntemleri}
 Early dışındaki füzyonlar, her katta doğrulama evinde en iyi olan kodlayıcıları kullanır (Tablo~\ref{tab:folds}). Böylece aynı kattaki intermediate, late ve gated füzyon aynı mimarileri birleştirir; late'te kodlayıcılar ayrı ayrı, ötekilerde birleşim katmanlarıyla birlikte eğitilir. Aşağıda $h_m$, $m$ modalitesinin 256 boyuta izdüşürülmüş özet vektörü, $p_m$ ise tek modalite modelinin sınıf olasılıklarıdır.
 
@@ -221,7 +218,128 @@ Ana aile (dört füzyon ile en iyi tek modalite, A2, A3), A1 ve A5 karşılaşt�
 
 \section{Bulgular}
 \label{sec:results}
-% TODO 5.1 Görüntü, 5.2 Ortam, 5.3 Ses, 5.4 Füzyon, 5.5 Ablasyon, 5.6 İstatistik, 5.7 Hata analizi, 5.8 Dayanıklılık
+Bütün skorlar, modelin hiç görmediği evlerdeki test sonuçlarıdır; aksi yazılmadıkça beş katın ortalaması ve örnek standart sapması verilir. Tablo~\ref{tab:main} on üç yapılandırmayı ve iki referansı, Şekil~\ref{fig:performance} skorları kat kat gösterir (sayılar: Tablo~\ref{tab:foldresults}). Rastgele tahminin beklenen Macro-F1'i 0,334'tür; hiçbir derin model bunu belirgin biçimde aşamamıştır. Yalnız günün saatini kullanan referans ise 0,408 $\pm$ 0,057'ye ulaşır.
+
+Şekil~\ref{fig:curves} bunun ilk açıklamasını verir. Eğitim kaybı bütün modellerde düşerken doğrulama kaybı, seçilen 60 eğitimin 48'inde en düşük değerini ilk üç turda alır; yalnız 14'ünde eşit olasılıklı tahminin kaybının ($\ln 3$) altına iner. Modeller eğitim evlerini öğrenmekte, öğrendikleri yeni eve taşınmamaktadır. Seçilen turun kattan kata çok değişmesi (gated füzyonda 1--11) tek doğrulama eviyle yapılan seçimin gürültülü olduğunu da gösterir.
+
+\begin{table*}[t]
+\centering
+\encaption{Test results on unseen homes, mean $\pm$ SD of five folds. Pooled F1 is computed once on all test predictions and must not be compared with the fold mean. Params in millions, training in minutes per fold, inference in ms per sample.}
+\label{tab:main}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\input{tables/main_results}
+
+\vspace{2pt}
+{\scriptsize $^{a}$\,Macro recall equals balanced accuracy. ROC-AUC and PR-AUC: one-vs-rest, macro average. Late fusion: sum of its three separately trained models.}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig8_training_curves.pdf}
+\encaption{Training and validation loss of the 12 trained main models, and validation Macro-F1.}
+\label{fig:curves}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig9_performance.pdf}
+\encaption{Performance comparison on unseen homes. Bars: mean of five folds; error bars: SD between folds (not a confidence interval); dots: single folds.}
+\label{fig:performance}
+\end{figure*}
+
+\subsection{Görüntü Modelleri}
+En yüksek ortalama ResNet-50'nindir (0,312 $\pm$ 0,079), ancak tek bir eve dayanır: H4'te 0,440, öteki katlarda 0,224--0,310. ViT-S/16 0,271, Swin-T 0,256 alır. ROC-AUC'nin 0,48--0,53 olması, görüntü modellerinin yeni evde sınıfları neredeyse hiç sıralayamadığını gösterir. Doğrulama evinde ise ViT-S/16 daha iyidir (0,365'e karşı 0,345) ve dört katta füzyona o girmiştir. Bu küçük ve bulanık karelerde Transformer'ların evrişimli ağa üstünlüğü görülmemiştir.
+
+\subsection{Ortam Modelleri}
+TCN 0,307 $\pm$ 0,054, TST 0,295, PatchTST 0,293 alır. Bu modalitenin ROC-AUC değerleri (0,55--0,59) üç modalitenin en yükseğidir; sensörler az da olsa sıralama bilgisi taşır. TCN yalnız 0,08 milyon parametreyle doğrulamanın en iyi tek modalite modelidir (0,466) ve sonraki karşılaştırmaların referansıdır. Testte 16 puan düşmesi, öğrenilen sensör düzeylerinin eve özgü olduğu açıklamasıyla uyumludur.
+
+\subsection{Ses Modelleri}
+TST 0,335 $\pm$ 0,045 ile on üç yapılandırmanın en yüksek ortalamasını alır; PatchTST 0,300, TCN 0,296'dır. Bu skor bir başarı sayılmamalıdır: rastgele düzeydedir, ROC-AUC 0,50'dir ve TST doğrulamada üç ses modelinin en düşüğüdür (0,340). Onu test skoruna bakarak ``en iyi model'' ilan etmek seçim hatası olurdu. Ses modellerinde eğitim kaybı da yüksek kalır (son turda 0,77--0,81); 10 saniyelik zarf kişi sayısı için az bilgi taşıyor görünmektedir.
+
+\subsection{Füzyon Karşılaştırması}
+Late 0,297, early 0,295, intermediate 0,292, gated 0,277 alır. Doğrulamada seçilen en iyi tek modaliteye (ortam TCN) göre farklar sırasıyla $-1{,}1$, $-1{,}3$, $-1{,}5$ ve $-3{,}0$ yüzde puandır: hiçbir füzyon ortalamada tek modaliteyi geçmemiştir. Late füzyonun doğrulama skoru (0,501) ağırlıklar aynı evde arandığı için iyimserdi.
+
+Sınıf bazında bir kazanç değil, yer değiştirme vardır. Ortam TCN'ye göre ``0 kişi'' F1'i dört füzyonda da düşer ($-1{,}9$ ile $-7{,}8$ puan), ``2+'' F1'i dördünde de artar ($+1{,}9$ ile $+8{,}9$ puan). Karışıklık matrisi (Şekil~\ref{fig:confusion}) bunu açıklar: late füzyon boş evlerin yalnız \%11'ini tanır, \%66'sına ``2+'' der; yalnız-saat modeli boş evlerin \%55'ini tanır. Şekil~\ref{fig:rocpr}'de late füzyonun ``0 kişi'' AUC'si birleşik tahminlerde 0,34, kat ortalamasında 0,48'dir. Birleşik değer evler arası olasılık kaymasını da içerdiği için ikisi birlikte verilmiştir; ikisi de 0,50'yi aşmaz.
+
+Füzyonun sınırını girdileri belirler: test pencerelerinin \%39'unda üç modalite de yanlıştır; yalnız biri doğruyken late füzyon pencerelerin \%34'ünü doğru sınıflar. Maliyet de sonucu değiştirmez: gated füzyon 22,6--25,5 milyon parametreyle 0,08 milyonluk TCN'nin gerisinde kalır.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{err_confusion.pdf}
+\encaption{Confusion matrices of the pooled test predictions, in \% of the true class; $n$: number of windows.}
+\label{fig:confusion}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{roc_pr.pdf}
+\encaption{One-vs-rest ROC (top) and precision--recall curves (bottom) of the pooled test predictions. Numbers follow the legend order; dotted: no information.}
+\label{fig:rocpr}
+\end{figure}
+
+\subsection{Ablasyon Çalışması}
+Tablo~\ref{tab:ablation} sonuçları özetler, Şekil~\ref{fig:ablation} farkları kat kat verir. $\Delta$, tam modelin Macro-F1'inden değiştirilmiş modelinkinin yüzde puan olarak çıkarılmasıdır; artı değer, sınanan bileşenin yararlı olduğu yönündedir.
+
+\begin{table*}[t]
+\centering
+\encaption{Ablation results (Macro-F1, mean of five folds). $\Delta$ = full model $-$ variant, in percentage points; Folds: number of folds where the full model is better.}
+\label{tab:ablation}
+\footnotesize
+\input{tables/ablation}
+\end{table*}
+
+\subsubsection{A1 -- Modalite Katkısı}
+Referans üç modaliteli gated füzyondur; bir ya da iki modalite çıkarılıp model yeniden eğitilmiştir. Hipotez, her modalitenin skoru artırmasıydı. Sonuç bunu desteklemez: görüntü çıkarılınca skor 0,277'den 0,310'a, ortam çıkarılınca 0,302'ye yükselir; yalnız ses çıkarılınca 0,266'ya düşer. Eksi farkların büyük bölümü H4 katından gelir. Sonuçlar görüldükten sonra yapılan keşifsel bir hesapta, H4 dışarıda bırakılınca görüntünün farkı $-3{,}2$'den $+0{,}5$'e, ortamınki $-2{,}5$'ten $-0{,}3$'e gelir. Bu yüzden ``görüntü zararlıdır'' denemez; üçüncü modalitenin yararı gösterilememiştir.
+
+\subsubsection{A2 -- Modaliteler Arası Dikkat}
+Referans intermediate füzyondur; çapraz dikkat kaldırılıp özet vektörler yan yana konmuştur. Hipotez, parça düzeyinde etkileşimin yan yana koymaktan iyi olmasıydı. Çapraz dikkat 0,292, yan yana koyma 0,261 alır ($+3{,}2$ puan). İşaret olumludur, ancak üç katta artı (H1, H3, H2+H6), ikisinde eksidir ve iki model de rastgele düzeyin altındadır.
+
+\subsubsection{A3 -- Kapı Mekanizması}
+Referans gated füzyondur; öğrenilen kapının yerine her modaliteye $1/3$ sabit ağırlık konup model yeniden eğitilmiştir. Hipotez, örneğe göre ağırlığın eşit ağırlıktan iyi olmasıydı. Skorlar 0,277 ve 0,276'dır ($+0{,}2$ puan); öğrenilen kapının katkısı gösterilememiştir.
+
+\subsubsection{A5 -- Late Füzyon Ağırlığı}
+Referans, $\alpha$'sı doğrulama evinde seçilen late füzyondur; değişiklik eşit $\alpha$'dır. Hipotez, seçilen ağırlığın daha iyi olmasıydı. Seçilen ağırlık 0,297, eşit ağırlık 0,301 alır ($-0{,}5$ puan). Tek evde bulunan ağırlık başka eve taşınmamıştır.
+
+\subsection{İstatistiksel Analiz}
+Şekil~\ref{fig:forest} on beş karşılaştırmayı, Tablo~\ref{tab:statistics} ayrıntıları verir. Ana karşılaştırmada late füzyon ile ortam TCN'nin farkı $-1{,}1$ puandır (\%95 GA $[-2{,}7;\,0{,}6]$, Holm $p = 1{,}00$). Önceden planlanan 13 karşılaştırmanın hiçbiri Holm düzeltmesinden sonra anlamlı değildir. Bu, modellerin eşit olduğu anlamına gelmez; füzyonun üstünlüğüne kanıt bulunamamıştır.
+
+İki sonuç yönteme bağlıdır. Skorları eşitlenmiş gerçek modellerle yapılan ölçümde permütasyon testinin yanlış alarmı hedeflenen \%5 yerine \%0--2, bootstrap'inki \%5--8 çıkmıştır; ilki fazla temkinli, ikincisi biraz gevşektir. Bu ölçüm sonuçlardan sonra yapıldığı için ana test değiştirilmemiştir. Bootstrap $p$'siyle Holm eşiğini A2 (0,006) ve A1'in ``görüntü + ses'' karşılaştırması (0,024) geçer; bunlar kanıt değil, yeniden sınanacak işaretlerdir.
+
+Sonradan eklenen, keşifsel iki karşılaştırmada yalnız-saat modeli açıkça öndedir: late füzyon $-11{,}1$ puan $[-14{,}1;\,-8{,}2]$, ortam TCN $-10{,}1$ puan $[-12{,}8;\,-7{,}2]$ geridedir (Holm $p < 0{,}001$; fark beş katın beşinde de aynı yöndedir).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{forest.pdf}
+\encaption{Paired differences in Macro-F1 with 95\% bootstrap confidence intervals; $p$ values come from the day-swap permutation test, so an interval may exclude 0 while $p > 0.05$. A1 rows: three-modality gated fusion minus the named variant.}
+\label{fig:forest}
+\end{figure*}
+
+\subsection{Hata Analizi}
+\label{sec:errors}
+İncelenen model, doğrulama skoru en yüksek füzyon olan late füzyondur.
+
+\textit{Ev içinde ayırt edememe.} Her evin içinde ``dolu mu, boş mu'' sorusunun ROC-AUC'si altı ev ortalamasında 0,47'dir; yalnız-saat modelinde 0,69'dur. AUC eşikten etkilenmediği için sorun yalnız yanlış ayarlanmış bir karar sınırı değildir.
+
+\textit{Tek sınıfa yığma.} Model evi çoğunlukla tek sınıfa atar (Şekil~\ref{fig:shares}): 2+ örneği hiç bulunmayan H6'da tahminlerin \%88'i ``2+'', gerçekte \%18'i boş olan H1'de \%76'sı ``0''dır. Tahminlerini yanlış sınıfa yığan bir model, sınıfları eşit dağıtan rastgele tahminin altına inebilir; 0,334'ün altındaki skorların nedeni budur.
+
+\textit{Karanlık kısayolu.} Hiç kamera karesi olmayan pencerelerde model H4'te \%98 (gerçekte \%50), H5'te \%94 (\%35) ve H6'da \%96 (\%0) oranında ``2+'' der. Bu, eğitim evlerindeki ``gece herkes evdedir'' ilişkisinin öğrenildiği açıklamasıyla uyumludur.
+
+\textit{Yanıltıcı güven.} Güveni 0,60 ve üstü olan tahminlerin yalnız \%18'i doğrudur; bu oranı H6 düşürür (\%3), H3'te \%79'dur. Etiket değişimleri ana neden değildir: hataların \%84'ü son değişimden 60 dakikadan uzun süre sonradır.
+
+Tablo~\ref{tab:cases} sekiz hatayı verir; ham içerikleri Şekil~\ref{fig:cardstyp} ve~\ref{fig:cardsconf}'tedir. Örnekler bakılmadan önce yazılan bir kuralla seçilmiştir: her katın en sık hata türünden güveni ortanca olan (a--e) ve her sınıfın en emin hatası (f--h). Üçü karanlıkta ``2+'' denmesidir; b ve g'de görüntü doğruyken late füzyonun o kattaki görüntü ağırlığı 0,05 ve 0'dır.
+
+\textit{Kapı değerleri.} Gated füzyonun ortalama ağırlıkları görüntü için 0,35, ortam için 0,38, ses için 0,28'dir (Şekil~\ref{fig:gates}). Kamera karesi yokken görüntünün ağırlığı 0,37'den 0,28'e iner, ortamınki 0,36'dan 0,42'ye çıkar; yön beklendiği gibidir. Ancak H5 ve H2+H6 katlarında ağırlıklar neredeyse sabittir, doğru ve yanlış tahminlerin ortalama ağırlıkları da en çok 0,01 farklıdır. Kapı güvenilir modaliteyi seçmeyi öğrenmiş görünmemektedir; ağırlıklar nedensel açıklama olarak okunmamalıdır.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{err_gates.pdf}
+\encaption{Gate weights per test home, with and without camera frames. Box: 25--75\%, whiskers: 5--95\% of the windows.}
+\label{fig:gates}
+\end{figure}
+
+\subsection{Dayanıklılık (R1)}
+Eğitilmiş gated modelden test sırasında bir modalite çıkarılınca Macro-F1 görüntüsüz 0,252, ortamsız 0,301, sessiz 0,249 olur (tam model 0,277). Farklar ($-2{,}5$, $+2{,}4$ ve $-2{,}8$ puan) katlar arası sapmanın (0,060) altındadır ve bütün skorlar rastgele düzeyin altındadır. Model modalite eksildiğinde çökmez; ancak korunacak bir başarı olmadığı için bu, dayanıklılık kanıtı değildir.
 
 \section{Tartışma}
 \label{sec:discussion}
@@ -232,5 +350,81 @@ Ana aile (dört füzyon ile en iyi tek modalite, A2, A3), A1 ve A5 karşılaşt�
 \bibliographystyle{IEEEtran}
 \bibliography{refs}
 
-% TODO Ekler: kat sonuçları, seçilen hiperparametreler, ilk eğitim turunun (P2) sonuçları, katkı beyanı, veri/kod erişimi
+\clearpage
+\onecolumn   % ekler tek sütun: geniş tablo ve şekiller başlığının altında kalsın
+\appendices
+% TODO öteki ekler: seçilen hiperparametreler, ilk eğitim turunun (P2) sonuçları, katkı beyanı, veri/kod erişimi
+\section{Model Ayarları}
+\label{app:settings}
+
+\begin{table}[H]
+\centering
+\encaption{Model settings. Learning rates show the searched range; ``inherited'' means the rate selected for each encoder in the unimodal search. Parameter counts vary with the encoder selected per fold.}
+\label{tab:settings}
+\footnotesize
+\input{tables/settings}
+\end{table}
+
+\section{Kat Sonuçları ve İstat\isc st\isc k Ayrıntıları}
+\label{app:folds}
+
+\begin{table}[H]
+\centering
+\encaption{Test Macro-F1 of every configuration in each fold. Seeds are 42--46 for folds 1--5.}
+\label{tab:foldresults}
+\footnotesize
+\input{tables/fold_results}
+\end{table}
+
+\begin{table}[H]
+\centering
+\encaption{Statistical comparisons. Metric: Macro-F1, mean of five folds, in percentage points. Test: paired day-swap permutation, Holm-corrected within each block. N = 218,655 windows in 152 home-days (unit: day).}
+\label{tab:statistics}
+\footnotesize
+\input{tables/statistics}
+
+\vspace{2pt}
+{\scriptsize $^{a}$\,Uncorrected bootstrap $p$, sensitivity check only. Odds ratio (McNemar): windows only the first model gets right / windows only the second gets right.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{ablation.pdf}
+\encaption{Ablation differences in every fold.}
+\label{fig:ablation}
+\end{figure}
+
+\section{Hata Örnekler\isc}
+\label{app:errors}
+
+\begin{table}[H]
+\centering
+\encaption{Eight misclassified samples chosen by a fixed rule: a--e typical error of each fold, f--h most confident error of each true class. Columns 6 and 7 list the single-modality predictions and the weights of the gated model.}
+\label{tab:cases}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\input{tables/cases}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=3.5in]{err_class_shares.pdf}
+\encaption{True and predicted class shares in each unseen home.}
+\label{fig:shares}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{err_cases_typical.pdf}
+\encaption{Typical errors, one per fold (rows a--e of Table~\ref{tab:cases}): camera frames, last 30 minutes of temperature and light, 10 s of audio, and class probabilities.}
+\label{fig:cardstyp}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{err_cases_confident.pdf}
+\encaption{Most confident error of each true class (rows f--h of Table~\ref{tab:cases}).}
+\label{fig:cardsconf}
+\end{figure}
+
 \end{document}

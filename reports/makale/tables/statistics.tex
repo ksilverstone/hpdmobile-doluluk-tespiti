@@ -1,0 +1,25 @@
+% src/paper_tables.py üretir, elle değiştirme
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Comparison & $\Delta$ & 95\% CI & $p$ & Holm $p$ & Boot. $p^{a}$ & Odds ratio \\
+\midrule
+Late $-$ best unimodal (main) & $-1.1$ & $[-2.7, 0.6]$ & 0.328 & 1.000 & 0.224 & 1.47 \\
+Early $-$ best unimodal & $-1.3$ & $[-4.3, 1.9]$ & 0.552 & 1.000 & 0.437 & 1.11 \\
+Intermediate $-$ best unimodal & $-1.5$ & $[-4.0, 1.1]$ & 0.386 & 1.000 & 0.274 & 1.38 \\
+Gated $-$ best unimodal & $-3.0$ & $[-5.8, -0.2]$ & 0.118 & 0.592 & 0.034 & 1.43 \\
+A2 Cross-attention $-$ concatenation & $+3.2$ & $[1.4, 5.1]$ & 0.026 & 0.159 & $<$0.001 & 1.90 \\
+A3 Learned $-$ fixed gate & $+0.2$ & $[-1.2, 1.5]$ & 0.870 & 1.000 & 0.819 & 0.69 \\
+\midrule
+A1 All $-$ (env. + audio) & $-3.2$ & $[-5.6, -0.8]$ & 0.075 & 0.450 & 0.017 & 1.28 \\
+A1 All $-$ (image + audio) & $-2.5$ & $[-4.3, -0.7]$ & 0.087 & 0.450 & 0.004 & 0.65 \\
+A1 All $-$ (image + env.) & $+1.2$ & $[-0.4, 2.8]$ & 0.337 & 1.000 & 0.149 & 2.01 \\
+A1 All $-$ image only & $+0.4$ & $[-1.6, 2.3]$ & 0.805 & 1.000 & 0.688 & 1.67 \\
+A1 All $-$ env. only & $-3.0$ & $[-5.8, -0.2]$ & 0.118 & 0.474 & 0.034 & 1.43 \\
+A1 All $-$ audio only & $-1.1$ & $[-2.9, 0.7]$ & 0.509 & 1.000 & 0.230 & 1.22 \\
+\midrule
+A5 Tuned $-$ equal late weights & $-0.5$ & $[-1.7, 0.7]$ & 0.631 & 0.631 & 0.487 & 1.35 \\
+\midrule
+Late $-$ hour-only LR & $-11.1$ & $[-14.1, -8.2]$ & $<$0.001 & $<$0.001 & $<$0.001 & 0.61 \\
+Best unimodal $-$ hour-only LR & $-10.1$ & $[-12.8, -7.2]$ & $<$0.001 & $<$0.001 & $<$0.001 & 0.53 \\
+\bottomrule
+\end{tabular}

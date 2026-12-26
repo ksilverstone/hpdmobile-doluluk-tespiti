@@ -77,6 +77,128 @@ def settings():
     write("settings", "@{}llllrl@{}", ["Model", "Type", "Input", "Configuration", "Params (M)", "Learning rates"], rows)
 
 
+def main_results():
+    """Ana sonuç tablosu (R§11.1): her satır ayrı yapılandırma, kat ortalaması ± SD; birleşik Macro-F1 ayrı sütunda (karıştırılmaz)."""
+    d = pd.read_csv(RES / "tables" / "main_results.csv", dtype=str).fillna("--")
+    f = pd.read_csv(RES / "metrics_fold.csv").groupby("model_id")["macro_precision"].agg(["mean", "std"])
+    ids = ["img_resnet50", "img_vit_small", "img_swin_tiny", "env_tcn", "env_patchtst", "env_tst", "aud_tcn", "aud_patchtst", "aud_tst",
+           *(f"{k}-img+env+aud" for k in ("fuse_early", "fuse_intermediate", "late", "fuse_gated")), "baseline_lr_hour"]
+    pm = lambda s: re.sub(r"(\S+) ± (\S+)", r"\1{\\scriptsize$\\pm$\2}", s)
+    rows = []
+    for i, r in d.iterrows():
+        pr = f"{f.loc[ids[i], 'mean']:.3f} ± {f.loc[ids[i], 'std']:.3f}" if i < len(ids) else "--"
+        v = [r["Macro-F1"], pr, *(r[c] for c in ("Balanced acc.", "Accuracy", "Weighted F1", "ROC-AUC", "PR-AUC", "Macro-F1 (pooled)", "Params (M)", "Training (min/fold)", "Inference (ms/sample)"))]
+        rows.append([r["Configuration"].replace("–", "--").replace("Environment", "Env.").replace("uniform random guess", "Random guess")] + [pm(x).replace("–", "--") for x in v])
+        if i in (2, 5, 8, 12):
+            rows.append("rule")
+    write("main_results", "@{}l*{7}{c}crrr@{}", ["Configuration", "Macro-F1", "Precision", "Recall$^{a}$", "Accuracy", "Weighted F1", "ROC-AUC", "PR-AUC", "Pooled F1", "Params", "Train", "Infer."], rows)
+
+
+ABL = [("all vs env+audio", "A1: without image", "Mostly from fold H4; $+0.5$ without it"), ("all vs image+audio", "A1: without environment", "Mostly from fold H4; $-0.3$ without it"),
+       ("all vs image+env", "A1: without audio", "Small gain from audio, not significant"), ("all vs image only", "A1: image only", "No clear difference"),
+       ("all vs env only", "A1: environment only", "Mostly from fold H4; $+0.9$ without it"), ("all vs audio only", "A1: audio only", "Sign changes between folds"),
+       ("A2 cross-attention vs concat", "A2: concatenation", "Positive, but depends on the test method"), ("A3 learned vs fixed gate", "A3: fixed equal gate", "No evidence that the gate helps"),
+       ("late tuned vs equal weights", "A5: equal late weights", "No evidence that tuning $\\alpha$ helps")]
+
+
+def ablation():
+    """Ablasyon tablosu (R§8.2). Δ = tam model − değişik model, yüzde puan: artı = çıkarılan bileşen işe yaramış."""
+    s = pd.read_csv(RES / "stats.csv").set_index("comparison"); rows = []
+    full = {"A1": "Gated", "A2": "Intermediate", "A3": "Gated", "A5": "Late"}
+    for k, n, why in ABL:
+        r = s.loc[k]
+        rows.append([full[n[:2]], n, f"{r['f1_A']:.3f}", f"{r['f1_B']:.3f}", f"${100 * r['delta']:+.1f}$", f"{int(r['folds_up'])}/5", why])
+    rows.insert(6, "rule")
+    write("ablation", "@{}lllrrcl@{}".replace("lllrr", "llrrr"), ["Full model", "Variant", "Full", "Variant", "$\\Delta$", "Folds", "Interpretation"], rows)
+
+
+def statistics():
+    """Ek: istatistik tablosunun tamamı (R§9 sütunları)."""
+    s, raw = pd.read_csv(RES / "tables" / "statistics.csv"), pd.read_csv(RES / "stats.csv"); f = lambda p: "$<$0.001" if p < .001 else f"{p:.3f}"
+    rows = [[re.sub(r"\s+", " ", r["Comparison"]).replace("−", "$-$"), f"${r['Δ (pp)']:+.1f}$", "$" + r["95% CI (pp)"] + "$", *(f(raw.loc[i, c]) for c in ("p", "p_holm", "p_boot")),
+             r["Effect size"].split("ratio ")[1]] for i, r in s.iterrows()]
+    for i in (13, 12, 6):
+        rows.insert(i, "rule")
+    write("statistics", "@{}lrrrrrr@{}", ["Comparison", "$\\Delta$", "95\\% CI", "$p$", "Holm $p$", "Boot. $p^{a}$", "Odds ratio"], rows)
+
+
+def fold_results():
+    """Ek: her yapılandırmanın beş kattaki Macro-F1'i (R§9.1)."""
+    d = pd.read_csv(RES / "metrics_fold.csv").pivot(index="model_id", columns="fold", values="macro_f1"); T = "img+env+aud"
+    names = [*((f"img_{a}", f"Image -- {NAME[a]}") for a in ("resnet50", "vit_small", "swin_tiny")), "rule", *((f"env_{a}", f"Env. -- {NAME[a]}") for a in ("tcn", "patchtst", "tst")), "rule",
+             *((f"aud_{a}", f"Audio -- {NAME[a]}") for a in ("tcn", "patchtst", "tst")), "rule", (f"fuse_early-{T}", "Early"), (f"fuse_intermediate-{T}", "Intermediate"), (f"late-{T}", "Late"), (f"fuse_gated-{T}", "Gated"), "rule",
+             ("fuse_gated-env+aud", "Gated, env. + audio"), ("fuse_gated-img+aud", "Gated, image + audio"), ("fuse_gated-img+env", "Gated, image + env."), (f"fuse_concat-{T}", "Concatenation"),
+             (f"fuse_gated_fixed-{T}", "Fixed gate"), (f"late_fixed-{T}", "Late, equal weights"), "rule", ("baseline_lr_hour", "Hour-only LR")]
+    write("fold_results", "@{}lccccccc@{}", ["Configuration", "H1", "H3", "H4", "H5", "H2+H6", "Mean", "SD"],
+          [n if n == "rule" else [n[1], *(f"{v:.3f}" for v in (*d.loc[n[0]], d.loc[n[0]].mean(), d.loc[n[0]].std(ddof=1)))] for n in names])
+
+
+WHY = {"H1_044550": "Night; audio within the quietest 5\\% of the home", "H3_170010": "Image was right but had weight 0.05 in late fusion", "H4_113484": "Dark, no camera frame", "H5_010332": "Dark, no camera frame",
+       "H6_215868": "Dark, no camera frame", "H6_178974": "Loud empty home; one audio hub working", "H6_163512": "Image was right but had weight 0 in late fusion", "H4_089406": "Light 7.7 SD from the training homes; all modalities wrong"}
+
+
+def cases():
+    """Hata örnekleri (R§5.1): kuralla seçilen 8 hata; gerçek, tahmin, güven, modalitelerin tahmini ve kapı ağırlıkları."""
+    d = pd.read_csv(RES / "errors" / "cases.csv", parse_dates=["ts"]); c = ("0", "1", "2+")
+    assert set(d["sample_id"]) == set(WHY)
+    rows = [[chr(97 + i), r["home"], f"{r['ts']:%a %H:%M}", c[r["y"]], f"{c[r['pred_late']]} ({r['conf']:.2f})", " / ".join(c[r[f"pred_{m}"]] for m in ("img", "env", "aud")),
+             " / ".join(f"{r[f'gate_{m}']:.2f}" for m in ("img", "env", "aud")), WHY[r["sample_id"]]] for i, r in d.iterrows()]
+    rows.insert(5, "rule")
+    write("cases", "@{}lllclccl@{}", ["", "Home", "Time", "True", "Late (conf.)", "Image / env. / audio", "Gate weights", "Observation"], rows)
+
+
+def facts():
+    """Bulgular metnindeki sayıların denetimi: beklenen ifade kayıtlardan yeniden kurulur ve metinde aynen aranır.
+    R1 (dayanıklılık) dışında: onun kat dosyaları Drive'da, ortalamalar günlükten (G-49)."""
+    t = (OUT / "makale.tex").read_text(); t = t[t.index(r"\section{Bulgular}"):t.index(r"\section{Tartışma}")]
+    n = lambda v, k=3: f"{v:.{k}f}".replace(".", ",")
+    pp = lambda v: "$" + f"{v:+.1f}".replace(".", "{,}") + "$"
+    pc = lambda v: rf"\%{100 * v:.0f}"
+    F = pd.read_csv(RES / "metrics_fold.csv"); g = F.groupby("model_id"); M1, SD = g["macro_f1"].mean(), g["macro_f1"].std(ddof=1); A = g["roc_auc_ovr_macro"].mean()
+    X, T = F.pivot(index="model_id", columns="fold", values="macro_f1"), "img+env+aud"
+    S = pd.read_csv(RES / "stats.csv").set_index("comparison"); d = 100 * S["delta"]
+    C = pd.read_csv(RES / "tables" / "training_curves.csv").set_index("model_id"); C12 = C[~C.index.str.contains("concat|fixed|gated-img.aud|gated-img.env$|gated-env")]
+    def val(m):
+        ch = json.loads((RES / "runs" / f"{m}.selected.json").read_text())
+        return [max(e["val_macro_f1"] for e in h) for h in hist(m, ch)]
+    hist = lambda m, ch: [json.loads((RES / "runs" / f"{m}@hp{ch[str(k)]}" / f"fold{k}.json").read_text())["history"] for k in range(5)]
+    V = {m: sum(val(m)) / 5 for m in ("img_resnet50", "img_vit_small", "env_tcn", "aud_tst", "aud_tcn", "aud_patchtst")}
+    ln3 = sum(min(e["val_loss"] for e in h) < 1.0986 for m in C12.index for h in hist(m, json.loads((RES / "runs" / f"{m}.selected.json").read_text())))
+    e = lambda f, **k: pd.read_csv(RES / "errors" / f"{f}.csv", **k)
+    W, K, G, R = e("within_home"), e("darkness").query("frame == 'none'").set_index("home"), e("gates").set_index(["group", "gate"])["mean"], pd.read_csv(RES / "tables" / "roc_pr.csv")
+    Q, CM, AG, B = e("class_gain").pivot(index="fusion", columns="class", values="delta_pp_fold_mean"), e("confusion_late", index_col=0), e("modality_agreement").query("fold == 'all'").set_index("modalities_right"), e("by_condition").set_index(["slice", "value"])
+    P = e("class_shares").set_index(["source", "home"]); r = R[(R["model_id"] == f"late-{T}") & (R["class"] == "0 people")].iloc[0]
+    L, E1, I, GT = (f"late-{T}", f"fuse_early-{T}", f"fuse_intermediate-{T}", f"fuse_gated-{T}")
+    ex = lambda k: 100 * pd.Series(X.loc[GT] - X.loc[k]).drop(2).mean()          # H4 katı dışarıda
+    assert len(C12) == 12 and V["aud_tst"] == min(V[k] for k in V if k.startswith("aud")) and S["p_holm"][:13].min() > .05 and (S["folds_up"][13:] == 0).all()
+    want = [rf"{n(M1['baseline_lr_hour'])} $\pm$ {n(SD['baseline_lr_hour'])}", f"60 eğitimin {C12['folds_min_val_loss_in_first_3'].sum()}'", f"yalnız {ln3}'ünde",
+            f"(gated füzyonda {int(C.loc[GT].filter(like='kept').min())}--{int(C.loc[GT].filter(like='kept').max())})",
+            rf"({n(M1['img_resnet50'])} $\pm$ {n(SD['img_resnet50'])})", f"H4'te {n(X.loc['img_resnet50', 2])}, öteki katlarda {n(X.loc['img_resnet50'].drop(2).min())}--{n(X.loc['img_resnet50'].drop(2).max())}",
+            f"ViT-S/16 {n(M1['img_vit_small'])}, Swin-T {n(M1['img_swin_tiny'])}", f"{n(A.filter(like='img_').drop(A.filter(like='fuse').index, errors='ignore').min(), 2)}--{n(A[['img_resnet50', 'img_vit_small', 'img_swin_tiny']].max(), 2)}",
+            f"({n(V['img_vit_small'])}'e karşı {n(V['img_resnet50'])})", rf"TCN {n(M1['env_tcn'])} $\pm$ {n(SD['env_tcn'])}, TST {n(M1['env_tst'])}, PatchTST {n(M1['env_patchtst'])}",
+            f"({n(A[['env_tcn', 'env_patchtst', 'env_tst']].min(), 2)}--{n(A[['env_tcn', 'env_patchtst', 'env_tst']].max(), 2)})", f"({n(V['env_tcn'])})", f"Testte {100 * (V['env_tcn'] - M1['env_tcn']):.0f} puan",
+            rf"TST {n(M1['aud_tst'])} $\pm$ {n(SD['aud_tst'])}", f"PatchTST {n(M1['aud_patchtst'])}, TCN {n(M1['aud_tcn'])}", f"ROC-AUC {n(A['aud_tst'], 2)}'", f"({n(V['aud_tst'])})",
+            f"son turda {n(C.loc[['aud_tcn', 'aud_patchtst', 'aud_tst'], 'final_train_loss'].min(), 2)}--{n(C.loc[['aud_tcn', 'aud_patchtst', 'aud_tst'], 'final_train_loss'].max(), 2)}",
+            f"Late {n(M1[L])}, early {n(M1[E1])}, intermediate {n(M1[I])}, gated {n(M1[GT])}", f"{pp(d.iloc[0])}, {pp(d.iloc[1])}, {pp(d.iloc[2])} ve {pp(d.iloc[3])}",
+            f"({pp(Q['0 people'].max())} ile {pp(Q['0 people'].min())} puan)", f"({pp(Q['2+ people'].min())} ile {pp(Q['2+ people'].max())} puan)", f"yalnız {pc(CM.iloc[0, 0] / CM.iloc[0].sum())}'ini tanır, {pc(CM.iloc[0, 2] / CM.iloc[0].sum())}'sına",
+            f"birleşik tahminlerde {n(r['roc_auc_pooled'], 2)}, kat ortalamasında {n(r['roc_auc_fold_mean'], 2)}", f"{pc(AG.loc[0, 'share'])}'unda üç", f"pencerelerin {pc(AG.loc[1, 'late_accuracy'])}'ünü",
+            f"görüntü çıkarılınca skor {n(M1[GT])}'den {n(M1['fuse_gated-env+aud'])}'a, ortam çıkarılınca {n(M1['fuse_gated-img+aud'])}'ye", f"yalnız ses çıkarılınca {n(M1['fuse_gated-img+env'])}'ya",
+            f"{pp(d['all vs env+audio'])}'den {pp(ex('fuse_gated-env+aud'))}'e, ortamınki {pp(d['all vs image+audio'])}'ten {pp(ex('fuse_gated-img+aud'))}'e",
+            f"Çapraz dikkat {n(M1[I])}, yan yana koyma {n(M1[f'fuse_concat-{T}'])} alır ({pp(d['A2 cross-attention vs concat'])} puan)", f"Skorlar {n(M1[GT])} ve {n(M1[f'fuse_gated_fixed-{T}'])}'dır ({pp(d['A3 learned vs fixed gate'])} puan)",
+            f"Seçilen ağırlık {n(M1[L])}, eşit ağırlık {n(M1[f'late_fixed-{T}'])} alır ({pp(d['late tuned vs equal weights'])} puan)",
+            f"A2 ({n(S.loc['A2 cross-attention vs concat', 'p_boot_holm'])})", f"karşılaştırması ({n(S.loc['all vs image+audio', 'p_boot_holm'])})",
+            *(f"{pp(d[k])} puan" for k in ("best fusion vs hour only", "best unimodal vs hour only")), *("$[" + ";\\,".join(f"{100 * S.loc[k, c]:.1f}".replace(".", "{,}") for c in ("ci_low", "ci_high")) + "]$" for k in ("H1 best fusion vs best unimodal", "best fusion vs hour only", "best unimodal vs hour only")),
+            f"ortalamasında {n(W['auc_occupied_late'].mean(), 2)}'dir; yalnız-saat modelinde {n(W['auc_occupied_hour'].mean(), 2)}'dur", f"H6'da tahminlerin {pc(P.loc[('late', 'H6'), '2'])}'i", f"gerçekte {pc(P.loc[('true', 'H1'), '0'])}'i boş olan H1'de {pc(P.loc[('late', 'H1'), '0'])}'sı",
+            *(f"{h}'{s} {pc(K.loc[h, 'share_2plus_late'])} ({q}{pc(K.loc[h, 'share_2plus_true'])})" for h, s, q in (("H4", "te", "gerçekte "), ("H5", "te", ""), ("H6", "da", ""))),
+            f"yalnız {pc((W['n_conf60'] * W['acc_conf60'].fillna(0)).sum() / W['n_conf60'].sum())}'i doğrudur", f"({pc(W.set_index('home').loc['H6', 'acc_conf60'])}), H3'te {pc(W.set_index('home').loc['H3', 'acc_conf60'])}'",
+            f"hataların {pc(B.loc[('minutes since label change', '>60'), 'share_of_errors'])}'ü", "görüntü için {}, ortam için {}, ses için {}'dir".format(*(n(G['all', k], 2) for k in ("img", "env", "aud"))),
+            f"ağırlığı {n(G['any camera frame', 'img'], 2)}'den {n(G['no camera frame', 'img'], 2)}'e iner, ortamınki {n(G['any camera frame', 'env'], 2)}'dan {n(G['no camera frame', 'env'], 2)}'ye", f"sapmanın ({n(SD[GT])})"]
+    assert max(abs(G["gated correct", k] - G["gated wrong", k]) for k in ("img", "env", "aud")) < .015
+    bad = [w for w in want if w not in t]
+    assert not bad, "metinde kayıtla uyuşmayan sayı:\n" + "\n".join(bad)
+    print(f"ok — Bulgular'daki {len(want)} ifade kayıtlarla aynı")
+
+
 def check():
     """Makalenin derlemeden yakalanabilecek hataları."""
     t = re.sub(r"(?<!\\)%.*", "", (OUT / "makale.tex").read_text())
@@ -99,4 +221,5 @@ def check():
 
 
 if __name__ == "__main__":
-    dataset(); folds(); settings(); check()
+    for f in (dataset, folds, settings, main_results, ablation, statistics, fold_results, cases, facts, check):
+        f()

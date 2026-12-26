@@ -198,29 +198,30 @@ def signals(t, ids, P):
 
 def save(fig, name):
     FIG.mkdir(parents=True, exist_ok=True)
-    fig.savefig(FIG / f"{name}.png", dpi=300)
+    for e in ("pdf", "png"):
+        fig.savefig(FIG / f"{name}.{e}", dpi=300)
     plt.close(fig)
 
 
 def fig_confusion(t):
     """Birleşik OOF karışıklık matrisleri, satır yüzdesi (gerçek sınıfın yüzde kaçı nereye gitti)."""
-    fig, ax = plt.subplots(1, 3, figsize=(9.6, 3.3), layout="constrained")
-    for a, (m, n) in zip(ax, [("late", "Late fusion"), ("env_tcn", "Best unimodal (env. TCN)"), ("hour", "Hour-only baseline")]):
+    fig, ax = plt.subplots(1, 3, figsize=(3.5, 1.65), layout="constrained")
+    for a, (m, n) in zip(ax, [("late", "Late fusion"), ("env_tcn", "Env. TCN"), ("hour", "Hour-only LR")]):
         C = pd.crosstab(t["y"], t[f"pred_{m}"]).reindex(index=range(3), columns=range(3), fill_value=0).to_numpy()
         R = 100 * C / C.sum(1, keepdims=True)
         a.imshow(R, cmap="Blues", vmin=0, vmax=100); a.grid(False)
         for i in range(3):
             for j in range(3):
-                a.text(j, i, f"{R[i, j]:.0f}%\n{C[i, j]:,}", ha="center", va="center", fontsize=8, color="white" if R[i, j] > 55 else INK)
-        a.set(xticks=range(3), yticks=range(3), xticklabels=NAME, title=n, xlabel="Predicted")
-        a.set_yticklabels([f"{x}\n(n={k:,})" for x, k in zip(NAME, C.sum(1))] if a is ax[0] else [])
-    ax[0].set_ylabel("True")
+                a.text(j, i, f"{R[i, j]:.0f}", ha="center", va="center", fontsize=7, color="white" if R[i, j] > 55 else INK)
+        a.set(xticks=range(3), yticks=range(3), xticklabels=["0", "1", "2+"]); a.set_title(n, fontsize=7); a.set_xlabel("Predicted people", fontsize=6.5); a.tick_params(labelsize=6.5, length=0)
+        a.set_yticklabels([f"{x}\nn = {k:,}" for x, k in zip(("0", "1", "2+"), C.sum(1))] if a is ax[0] else [])
+    ax[0].set_ylabel("True people (row = 100%)", fontsize=6.5)
     save(fig, "err_confusion")
 
 
 def fig_shares(S):
     """Ev başına gerçek ve tahmin edilen sınıf payı."""
-    homes = S.loc["true"].index; fig, ax = plt.subplots(figsize=(7.4, 4.2), layout="constrained")
+    homes = S.loc["true"].index; fig, ax = plt.subplots(figsize=(3.5, 3.3), layout="constrained")
     for i, h in enumerate(homes):
         for j, (s, lab) in enumerate([("true", "true"), ("late", "late"), ("env_tcn", "env. TCN")]):
             y, left = i * 4 + j, 0
@@ -228,73 +229,73 @@ def fig_shares(S):
                 v = 100 * S.loc[(s, h), c]
                 ax.barh(y, v, left=left, height=.82, color=CLS_COLOR[c], edgecolor="white", lw=1.2, label=NAME[c] if i + j == 0 else None)
                 if v >= 8:
-                    ax.text(left + v / 2, y, f"{v:.0f}", ha="center", va="center", fontsize=7, color=INK)
+                    ax.text(left + v / 2, y, f"{v:.0f}", ha="center", va="center", fontsize=5.6, color=INK)
                 left += v
-    ax.set_yticks([i * 4 + j for i in range(len(homes)) for j in range(3)], [f"{h}  {x}" for h in homes for x in ("true", "late fusion", "env. TCN")], fontsize=8)
-    ax.invert_yaxis(); ax.grid(axis="y", visible=False); ax.set(xlabel="Share of windows (%)", xlim=(0, 100))
-    ax.set_title("True vs. predicted class shares in each unseen home", pad=24)
-    ax.legend(ncol=3, loc="lower center", bbox_to_anchor=(.5, 1.0))
+    ax.set_yticks([i * 4 + j for i in range(len(homes)) for j in range(3)], [f"{h}  {x}" for h in homes for x in ("true", "late fusion", "env. TCN")], fontsize=6)
+    ax.invert_yaxis(); ax.grid(axis="y", visible=False); ax.set_xlim(0, 100); ax.set_xlabel("Share of windows (%)", fontsize=6.5); ax.tick_params(axis="x", labelsize=6)
+    ax.legend(ncol=3, loc="lower center", bbox_to_anchor=(.5, 1.0), fontsize=6.5)
     save(fig, "err_class_shares")
 
 
 def fig_gates(t):
     """Gate dağılımı: kat (test evi) başına, kamera karesi var/yok. Kutu = %25–75, çizgi = ortanca, bıyık = %5–95."""
-    fig, ax = plt.subplots(1, 3, figsize=(9.6, 3.2), sharey=True, layout="constrained")
+    fig, ax = plt.subplots(1, 3, figsize=(3.5, 1.75), sharey=True, layout="constrained")
     homes = t.groupby("fold")["home"].unique().map("+".join)
     for a, (k, n) in zip(ax, MODS.items()):
         for j, (lab, col, sel) in enumerate([("camera frame available", "#8fb8e8", t["img_frac"] > 0), ("no camera frame", LIGHT, t["img_frac"] == 0)]):
             v = [t.loc[sel & (t["fold"] == f), f"gate_{k}"] for f in homes.index]
-            b = a.boxplot(v, positions=np.arange(5) + (j - .5) * .36, widths=.3, whis=(5, 95), showfliers=False, patch_artist=True, medianprops={"color": INK})
+            b = a.boxplot(v, positions=np.arange(5) + (j - .5) * .36, widths=.3, whis=(5, 95), showfliers=False, patch_artist=True, medianprops={"color": INK, "lw": .9}, whiskerprops={"lw": .7}, capprops={"lw": .7}, boxprops={"lw": .7})
             for q in b["boxes"]:
                 q.set(facecolor=col, edgecolor=MUTED)
             a.plot([], [], "s", color=col, label=lab)
         a.axhline(1 / 3, color=MUTED, lw=1, ls="--")
-        a.set(xticks=range(5), xticklabels=homes, title=n, xlabel="Test home", ylim=(0, 1)); a.grid(axis="x", visible=False)
-    ax[0].set_ylabel("Mean gate weight per window")
-    ax[1].legend(fontsize=7, loc="upper center"); ax[2].text(4.45, 1 / 3 + .015, "equal weights (1/3)", ha="right", fontsize=7, color=MUTED)
+        a.set(xticks=range(5), xticklabels=[h.replace("+", "+\n") for h in homes], ylim=(0, .7)); a.set_title(n, fontsize=7); a.tick_params(labelsize=5.8); a.grid(axis="x", visible=False)
+    ax[0].set_ylabel("Mean gate weight", fontsize=6.5); ax[1].set_xlabel("Test home (dashed: equal weights, 1/3)", fontsize=6.5)
+    fig.legend(*ax[0].get_legend_handles_labels(), loc="outside upper center", ncol=2, fontsize=6.5)
     save(fig, "err_gates")
 
 
-def fig_cases(t, ids, X, C, name):
-    """Hata kartları: her satır bir örnek; kareler, son 30 dk sıcaklık ve ışık, 10 sn ses, model olasılıkları ve gate."""
-    fig = plt.figure(figsize=(12.5, 2.35 * len(ids)), layout="constrained")
-    fig.get_layout_engine().set(hspace=.06)
-    G = fig.add_gridspec(len(ids), 9, width_ratios=[1.15] * 5 + [1.5, 1.5, 1.5, 2.3])
+def fig_cases(t, ids, X, C, name, first="a"):
+    """Hata kartları (çift sütun, baskı boyutunda): kareler, son 30 dk sıcaklık ve ışık, 10 sn ses, model olasılıkları ve gate."""
+    fig = plt.figure(figsize=(7.16, 1.5 * len(ids) + .3)); top = 1 - .3 / fig.get_figheight()
+    G = fig.add_gridspec(len(ids), 5, width_ratios=[1.55, 1, 1, 1, 1.45], left=.005, right=.99, bottom=.3 / fig.get_figheight(), top=top - .12 / fig.get_figheight(), hspace=.62, wspace=.62)
+    small = lambda a, y: (a.set_title(y, fontsize=6, fontweight="normal", pad=2), a.tick_params(labelsize=5.5, length=2, pad=1.5), a.margins(x=.01))
     for i, s in enumerate(ids):
-        r, x = t.loc[s], X[s]
-        n = len(x["img"])
+        r, x = t.loc[s], X[s]; n, last = len(x["img"]), i == len(ids) - 1
+        g = G[i, 0].subgridspec(2, 3, wspace=.06, hspace=.06)
         for k in range(5):
-            a = fig.add_subplot(G[i, k]); a.grid(False); a.set(xticks=[], yticks=[])
+            a = fig.add_subplot(g[k // 3, k % 3]); a.grid(False); a.set(xticks=[], yticks=[])
             if k < n and x["img_ok"][k]:
                 a.imshow(x["img"][k], cmap="gray", vmin=0, vmax=255)
             else:
                 a.set_facecolor("#f1f0ec"); a.set(xlim=(0, 1), ylim=(0, 1), box_aspect=1)
-                a.text(.5, .5, "no hub" if k >= n else "no frame", ha="center", va="center", fontsize=7, color=MUTED)
-            a.set_xlabel(f"camera {k + 1}", fontsize=7)
-            if k == 0:
-                a.text(0, 1.1, f"({chr(97 + i)}) {s}  {r['ts']:%a %H:%M}   true: {NAME[r['y']]} → late: {NAME[r['pred_late']]} ({r['conf']:.2f})",
-                       transform=a.transAxes, fontsize=8, fontweight="bold").set_in_layout(False)   # uzun başlık sütunu genişletmesin
+                a.text(.5, .5, "no hub" if k >= n else "no\nframe", ha="center", va="center", fontsize=5.5, color=MUTED)
+        y = G[i, 0].get_position(fig).y1 + .2 / fig.get_figheight()
+        fig.text(.005, y, f"({chr(ord(first) + i)}) {s}, {r['ts']:%a %H:%M}.  True: {NAME[r['y']]}  →  late fusion: {NAME[r['pred_late']]} ({r['conf']:.2f})", fontsize=6.8, fontweight="bold", color=INK)
         m = np.arange(-D.ENV_LEN + 1, 1) / 6
         for j, (c, lab) in enumerate([(1, "Temperature (°C)"), (3, "Light (lux)")]):
-            a = fig.add_subplot(G[i, 5 + j]); a.plot(m, x["env"][:, :, c], color=MUTED, lw=1.1)
-            a.set_ylabel(lab, fontsize=7); a.tick_params(labelsize=7); a.set_xlabel("min (one line per hub)", fontsize=7)
+            a = fig.add_subplot(G[i, 1 + j]); a.plot(m, x["env"][:, :, c], color=MUTED, lw=.7); small(a, lab)
             if c == 3 and np.nanmax(x["env"][:, :, c], initial=0) == 0:
                 a.set_ylim(-.5, 10)                            # tümü 0 lux: eksen anlamsız ±0,04'e yakınlaşmasın
             if not np.isfinite(x["env"][:, :, c]).any():
-                a.text(.5, .5, "no data", transform=a.transAxes, ha="center", fontsize=7, color=MUTED)
-        a = fig.add_subplot(G[i, 7]); a.plot(np.arange(80) / 8, x["aud"].reshape(n, 80, 10).mean(2).T, color=MUTED, lw=1.1)
-        a.set_ylabel("Audio level (log1p)", fontsize=7); a.set_xlabel("s (one line per hub)", fontsize=7); a.tick_params(labelsize=7)
-        a = fig.add_subplot(G[i, 8]); rows = [("late", "Late fusion"), ("img", "Image"), ("env", "Environment"), ("aud", "Audio"), ("gated", "Gated"), ("hour", "Hour only")]
+                a.text(.5, .5, "no data", transform=a.transAxes, ha="center", fontsize=6, color=MUTED)
+            if last:
+                a.set_xlabel("min (line = hub)", fontsize=6, labelpad=1)
+        a = fig.add_subplot(G[i, 3]); a.plot(np.arange(80) / 8, x["aud"].reshape(n, 80, 10).mean(2).T, color=MUTED, lw=.6); small(a, "Audio, log(1 + x)")
+        if last:
+            a.set_xlabel("s (line = hub)", fontsize=6, labelpad=1)
+        a = fig.add_subplot(G[i, 4]); rows = [("late", "Late"), ("img", "Image"), ("env", "Env."), ("aud", "Audio"), ("gated", "Gated"), ("hour", "Hour")]
         for q, (k, lab) in enumerate(rows):
             left = 0
             for c in range(3):
-                v = r[f"{k}_p{c}"]; a.barh(q, v, left=left, color=CLS_COLOR[c], height=.78, edgecolor="white", lw=1)
-                if v >= .12:
-                    a.text(left + v / 2, q, f"{v:.2f}", ha="center", va="center", fontsize=6.5, color=INK)
+                v = r[f"{k}_p{c}"]; a.barh(q, v, left=left, color=CLS_COLOR[c], height=.82, edgecolor="white", lw=.6)
+                if v >= .14:
+                    a.text(left + v / 2, q, f"{v:.2f}", ha="center", va="center", fontsize=5.2, color=INK)
                 left += v
-        a.set_yticks(range(6), [f"{lab}{' (gate %.2f)' % r[f'gate_{k}'] if k in MODS else ''}" for k, lab in rows], fontsize=7)
-        a.invert_yaxis(); a.grid(False); a.set(xlim=(0, 1)); a.tick_params(axis="x", labelsize=7); a.set_xlabel("class probability", fontsize=7)
-    fig.legend([plt.Rectangle((0, 0), 1, 1, color=CLS_COLOR[c]) for c in range(3)], NAME, ncol=3, loc="outside upper right", fontsize=8)
+        small(a, "Class probability (gate weight)")
+        a.set_yticks(range(6), [f"{lab}{' (%.2f)' % r[f'gate_{k}'] if k in MODS else ''}" for k, lab in rows], fontsize=5.8)
+        a.invert_yaxis(); a.grid(False); a.set(xlim=(0, 1), xticks=[0, .5, 1])
+    fig.legend([plt.Rectangle((0, 0), 1, 1, color=CLS_COLOR[c]) for c in range(3)], NAME, ncol=3, loc="upper right", bbox_to_anchor=(.99, 1), fontsize=6.5, borderaxespad=.1)
     save(fig, name)
 
 
@@ -311,7 +312,7 @@ def main():
     keep = ["home", "fold", "ts", "y", "pred_late", "conf", "number", "since", "img_frac", "aud_frac", "camera_person", *[f"pred_{k}" for k in (*MODS, "gated", "hour")],
             *[f"gate_{k}" for k in MODS], *[f"{m}_p{c}" for m in ("late", *MODS) for c in range(3)]]
     C = t.loc[ids, keep].join(sig); C.insert(0, "why", [w for _, w in chosen]); out["cases"] = C
-    fig_cases(t, ids[:5], X, C, "err_cases_typical"); fig_cases(t, ids[5:], X, C, "err_cases_confident")
+    fig_cases(t, ids[:5], X, C, "err_cases_typical"); fig_cases(t, ids[5:], X, C, "err_cases_confident", "f")
     for k, d in out.items():
         d.to_csv(OUT / f"{k}.csv", float_format="%.4f")
         print(f"\n== {k}\n{(d.T if k in ('cases', 'within_home') else d).round(3).to_string()}")

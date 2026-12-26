@@ -1,0 +1,16 @@
+% src/paper_tables.py üretir, elle değiştirme
+\begin{tabular}{@{}lllclccl@{}}
+\toprule
+ & Home & Time & True & Late (conf.) & Image / env. / audio & Gate weights & Observation \\
+\midrule
+a & H1 & Sun 03:45 & 2+ & 0 (0.41) & 2+ / 0 / 2+ & 0.40 / 0.46 / 0.14 & Night; audio within the quietest 5\% of the home \\
+b & H3 & Wed 16:15 & 0 & 2+ (0.45) & 0 / 1 / 2+ & 0.33 / 0.30 / 0.38 & Image was right but had weight 0.05 in late fusion \\
+c & H4 & Sat 03:14 & 1 & 2+ (0.58) & 2+ / 2+ / 2+ & 0.32 / 0.49 / 0.18 & Dark, no camera frame \\
+d & H5 & Sat 04:42 & 1 & 2+ (0.50) & 2+ / 2+ / 1 & 0.27 / 0.41 / 0.32 & Dark, no camera frame \\
+e & H6 & Fri 23:38 & 0 & 2+ (0.68) & 2+ / 2+ / 2+ & 0.33 / 0.34 / 0.33 & Dark, no camera frame \\
+\midrule
+f & H6 & Fri 17:09 & 0 & 2+ (0.92) & 2+ / 2+ / 2+ & 0.36 / 0.33 / 0.31 & Loud empty home; one audio hub working \\
+g & H6 & Wed 22:12 & 1 & 2+ (0.92) & 1 / 2+ / 2+ & 0.37 / 0.33 / 0.31 & Image was right but had weight 0 in late fusion \\
+h & H4 & Sat 08:21 & 2+ & 1 (0.76) & 1 / 1 / 1 & 0.28 / 0.56 / 0.16 & Light 7.7 SD from the training homes; all modalities wrong \\
+\bottomrule
+\end{tabular}

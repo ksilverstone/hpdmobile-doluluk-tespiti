@@ -1,0 +1,26 @@
+% src/paper_tables.py üretir, elle değiştirme
+\begin{tabular}{@{}l*{7}{c}crrr@{}}
+\toprule
+Configuration & Macro-F1 & Precision & Recall$^{a}$ & Accuracy & Weighted F1 & ROC-AUC & PR-AUC & Pooled F1 & Params & Train & Infer. \\
+\midrule
+Image -- ResNet-50 & 0.312{\scriptsize$\pm$0.079} & 0.381{\scriptsize$\pm$0.095} & 0.339{\scriptsize$\pm$0.065} & 0.366{\scriptsize$\pm$0.070} & 0.356{\scriptsize$\pm$0.077} & 0.525{\scriptsize$\pm$0.067} & 0.390{\scriptsize$\pm$0.084} & 0.312 & 23.51 & 19.9 & 1.51 \\
+Image -- ViT-S/16 & 0.271{\scriptsize$\pm$0.023} & 0.340{\scriptsize$\pm$0.026} & 0.306{\scriptsize$\pm$0.059} & 0.365{\scriptsize$\pm$0.134} & 0.327{\scriptsize$\pm$0.085} & 0.493{\scriptsize$\pm$0.030} & 0.379{\scriptsize$\pm$0.074} & 0.286 & 21.67 & 6.5 & 0.53 \\
+Image -- Swin-T & 0.256{\scriptsize$\pm$0.023} & 0.357{\scriptsize$\pm$0.090} & 0.271{\scriptsize$\pm$0.078} & 0.375{\scriptsize$\pm$0.159} & 0.339{\scriptsize$\pm$0.086} & 0.482{\scriptsize$\pm$0.055} & 0.371{\scriptsize$\pm$0.099} & 0.296 & 27.52 & 15.0 & 1.41 \\
+\midrule
+Env. -- TCN & 0.307{\scriptsize$\pm$0.054} & 0.423{\scriptsize$\pm$0.074} & 0.349{\scriptsize$\pm$0.088} & 0.350{\scriptsize$\pm$0.106} & 0.346{\scriptsize$\pm$0.080} & 0.568{\scriptsize$\pm$0.080} & 0.434{\scriptsize$\pm$0.080} & 0.304 & 0.08 & 0.5 & 0.05 \\
+Env. -- PatchTST & 0.293{\scriptsize$\pm$0.089} & 0.306{\scriptsize$\pm$0.068} & 0.372{\scriptsize$\pm$0.080} & 0.400{\scriptsize$\pm$0.126} & 0.330{\scriptsize$\pm$0.136} & 0.553{\scriptsize$\pm$0.042} & 0.401{\scriptsize$\pm$0.067} & 0.373 & 1.42 & 8.7 & 0.47 \\
+Env. -- TST & 0.295{\scriptsize$\pm$0.073} & 0.449{\scriptsize$\pm$0.056} & 0.350{\scriptsize$\pm$0.110} & 0.335{\scriptsize$\pm$0.123} & 0.321{\scriptsize$\pm$0.091} & 0.592{\scriptsize$\pm$0.085} & 0.453{\scriptsize$\pm$0.035} & 0.272 & 0.62 & 1.2 & 0.11 \\
+\midrule
+Audio -- TCN & 0.296{\scriptsize$\pm$0.037} & 0.330{\scriptsize$\pm$0.036} & 0.334{\scriptsize$\pm$0.028} & 0.409{\scriptsize$\pm$0.078} & 0.366{\scriptsize$\pm$0.083} & 0.518{\scriptsize$\pm$0.032} & 0.381{\scriptsize$\pm$0.056} & 0.342 & 0.10 & 1.8 & 0.20 \\
+Audio -- PatchTST & 0.300{\scriptsize$\pm$0.028} & 0.358{\scriptsize$\pm$0.050} & 0.309{\scriptsize$\pm$0.069} & 0.347{\scriptsize$\pm$0.096} & 0.350{\scriptsize$\pm$0.070} & 0.510{\scriptsize$\pm$0.043} & 0.374{\scriptsize$\pm$0.048} & 0.298 & 0.77 & 2.1 & 0.15 \\
+Audio -- TST & 0.335{\scriptsize$\pm$0.045} & 0.351{\scriptsize$\pm$0.040} & 0.358{\scriptsize$\pm$0.028} & 0.401{\scriptsize$\pm$0.034} & 0.389{\scriptsize$\pm$0.031} & 0.504{\scriptsize$\pm$0.057} & 0.372{\scriptsize$\pm$0.038} & 0.394 & 0.62 & 1.9 & 0.18 \\
+\midrule
+Fusion -- Early & 0.295{\scriptsize$\pm$0.079} & 0.342{\scriptsize$\pm$0.059} & 0.326{\scriptsize$\pm$0.114} & 0.361{\scriptsize$\pm$0.147} & 0.342{\scriptsize$\pm$0.127} & 0.535{\scriptsize$\pm$0.046} & 0.395{\scriptsize$\pm$0.052} & 0.284 & 0.12 & 0.1 & 0.02 \\
+Fusion -- Intermediate & 0.292{\scriptsize$\pm$0.040} & 0.371{\scriptsize$\pm$0.049} & 0.359{\scriptsize$\pm$0.013} & 0.371{\scriptsize$\pm$0.009} & 0.329{\scriptsize$\pm$0.055} & 0.557{\scriptsize$\pm$0.103} & 0.426{\scriptsize$\pm$0.062} & 0.324 & 22.78--25.73 & 10.6 & 0.93 \\
+Fusion -- Late & 0.297{\scriptsize$\pm$0.052} & 0.380{\scriptsize$\pm$0.042} & 0.334{\scriptsize$\pm$0.089} & 0.372{\scriptsize$\pm$0.138} & 0.353{\scriptsize$\pm$0.101} & 0.549{\scriptsize$\pm$0.045} & 0.405{\scriptsize$\pm$0.060} & 0.314 & 21.85--24.37 & 13.8 & 1.15 \\
+Fusion -- Gated & 0.277{\scriptsize$\pm$0.060} & 0.417{\scriptsize$\pm$0.180} & 0.361{\scriptsize$\pm$0.020} & 0.378{\scriptsize$\pm$0.041} & 0.318{\scriptsize$\pm$0.089} & 0.555{\scriptsize$\pm$0.096} & 0.431{\scriptsize$\pm$0.059} & 0.327 & 22.58--25.52 & 8.0 & 0.63 \\
+\midrule
+Reference -- Hour-only LR & 0.408{\scriptsize$\pm$0.057} & 0.478{\scriptsize$\pm$0.072} & 0.448{\scriptsize$\pm$0.102} & 0.448{\scriptsize$\pm$0.126} & 0.442{\scriptsize$\pm$0.124} & 0.618{\scriptsize$\pm$0.074} & 0.456{\scriptsize$\pm$0.060} & 0.407 & -- & -- & -- \\
+Reference -- Random guess & 0.334 & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}

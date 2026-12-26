@@ -86,7 +86,7 @@ def curves(cells, name, f1_rows, h):
     if f1_rows:
         ax[-1, 0].set_ylabel("Validation Macro-F1")
         for q, t in zip(ax[-1], f1_rows):
-            q.set_title(f"{t}: validation score", fontsize=7); q.grid(axis="y"); q.legend(fontsize=5.8, loc="lower right", handlelength=2.2, labelspacing=.2, borderaxespad=.1)
+            q.set_title(f"{t}: validation score", fontsize=7); q.grid(axis="y"); q.legend(fontsize=5.6, loc="lower center", ncol=3, handlelength=1.7, columnspacing=.7, handletextpad=.4, borderaxespad=.1)
     fig.supxlabel("Loss: solid = training, dashed = validation home; line = mean of 5 folds, band = min–max; dotted = loss of a uniform guess (ln 3).\n"
                   "Triangles: epochs kept in the five folds (highest validation Macro-F1; size = number of folds).", fontsize=6.3, color=MUTED)
     save(fig, name)
@@ -95,7 +95,7 @@ def curves(cells, name, f1_rows, h):
 
 def performance(F, ch):
     """Fig. 9: her yapılandırmanın kat ortalaması ± SD'si ve tek tek katları. SD yayılımı gösterir, güven aralığı değildir."""
-    fig, ax = plt.subplots(figsize=(7.16, 2.9), layout="constrained")
+    fig, ax = plt.subplots(figsize=(7.16, 2.45), layout="constrained")
     x, pos = 0, {}
     for i, (m, _, g) in enumerate(MODELS):
         x += 1 + .7 * (i > 0 and MODELS[i - 1][2] != g); pos.setdefault(g, []).append(x)
@@ -115,11 +115,12 @@ def performance(F, ch):
 
 
 def roc_pr():
-    """ROC ve PR eğrileri, sınıf başına bire-karşı-hepsi, beş katın birleşik test tahminleri. Parantez: birleşik AUC / AP."""
+    """ROC ve PR eğrileri (tek sütun), sınıf başına bire-karşı-hepsi, beş katın birleşik test tahminleri. Paneldeki sayılar:
+    birleşik AUC (üst) ve AP (alt), lejant sırasıyla."""
     names = ["0 people", "1 person", "2+ people"]
     S = [("Late fusion", f"late-{T}", INK, "-"), ("Env. TCN", "env_tcn", C["env"], "-"), ("Hour-only LR", "baseline_lr_hour", REF, (0, (4, 1.5)))]
-    fig, ax = plt.subplots(2, 3, figsize=(7.16, 4.7), layout="constrained")
-    R = []
+    fig, ax = plt.subplots(2, 3, figsize=(3.5, 2.75), layout="constrained", sharey=True)
+    R, num = [], {}
     for n, m, col, ls in S:
         d = pd.read_csv(E.RES / "oof" / f"{m}.csv")
         for c in range(3):
@@ -127,17 +128,18 @@ def roc_pr():
             auc, ap = roc_auc_score(y, p), average_precision_score(y, p); 
             k = [(roc_auc_score(g["y_true"] == c, g[f"p_class_{c}"]), average_precision_score(g["y_true"] == c, g[f"p_class_{c}"])) for _, g in d.groupby("fold") if .01 <= (g["y_true"] == c).mean() < 1]
             R.append((m, names[c], auc, ap, *np.mean(k, 0), len(k), y.mean()))
-            fpr, tpr, _ = roc_curve(y, p); ax[0, c].plot(fpr, tpr, color=col, ls=ls, lw=1.6, label=f"{n} ({auc:.2f})")
+            fpr, tpr, _ = roc_curve(y, p); ax[0, c].plot(fpr, tpr, color=col, ls=ls, lw=1.2, label=n); num.setdefault((0, c), []).append(auc); num.setdefault((1, c), []).append(ap)
             pr, rc, _ = precision_recall_curve(y, p); i = np.unique(np.linspace(0, len(pr) - 1, 4000).astype(int))
-            ax[1, c].plot(rc[i], pr[i], color=col, ls=ls, lw=1.6, label=f"{n} ({ap:.2f})")
-            ax[0, c].set_title(names[c])
+            ax[1, c].plot(rc[i], pr[i], color=col, ls=ls, lw=1.2)
+            ax[0, c].set_title(names[c], fontsize=6.5)
             if m == S[-1][1]:
                 ax[0, c].plot([0, 1], [0, 1], color=MUTED, lw=.9, ls=":"); ax[1, c].axhline(y.mean(), color=MUTED, lw=.9, ls=":")
     for i, (xl, yl) in enumerate([("False positive rate", "True positive rate"), ("Recall", "Precision")]):
         for c, b in enumerate(ax[i]):
-            b.set(xlim=(0, 1), ylim=(0, 1), xlabel=xl, ylabel=yl if c == 0 else ""); b.grid(True)
-            b.legend(fontsize=5.8, loc="upper right" if i else "lower right", handlelength=1.4, labelspacing=.25, borderaxespad=.2)
-    fig.supxlabel("Dotted line: no information (diagonal in ROC, class share in PR).  Parentheses: AUC (top), average precision (bottom).\nPredictions of the five test folds are pooled.  Env. TCN is the unimodal model selected on validation homes.", fontsize=6.5, color=MUTED)
+            b.set(xlim=(0, 1), ylim=(0, 1), xticks=[0, .5, 1], xticklabels=["0", ".5", "1"], yticks=[0, .5, 1], yticklabels=["0", ".5", "1"]); b.grid(True); b.tick_params(labelsize=6)
+            b.set_xlabel(xl, fontsize=6); b.set_ylabel(yl if c == 0 else "", fontsize=6)
+            b.text(.97, .95 if i else .05, ("AP " if i else "AUC ") + " / ".join(f"{v:.2f}"[1:] for v in num[i, c]), fontsize=5.6, ha="right", va="top" if i else "bottom", color=INK, bbox={"fc": "white", "ec": "none", "pad": .6, "alpha": .85})
+    fig.legend(*ax[0, 0].get_legend_handles_labels(), loc="outside lower center", ncol=3, fontsize=6, handlelength=1.6)
     save(fig, "roc_pr")
     return pd.DataFrame(R, columns=["model_id", "class", "roc_auc_pooled", "average_precision_pooled", "roc_auc_fold_mean", "average_precision_fold_mean", "folds_with_class", "class_share"])
 
@@ -173,7 +175,7 @@ def ablation(S):
 
 def forest(S):
     """15 karşılaştırmanın farkı ve %95 güven aralığı (gün bootstrap'ı), yanında ham ve Holm düzeltmeli p (gün takas testi)."""
-    fig, ax = plt.subplots(figsize=(7.16, 3.9)); fig.subplots_adjust(left=.31, right=.71, top=.9, bottom=.12)
+    fig, ax = plt.subplots(figsize=(7.16, 3.15)); fig.subplots_adjust(left=.31, right=.71, top=.92, bottom=.13)
     y, ticks = 0, []
     fam = {"ana": "Planned: fusion", "A1": "Planned: modality contribution", "A5": "Planned: late weights", "saat": "Exploratory: vs. hour-only"}
     fp = lambda p: "<0.001" if p < .001 else f"{p:.3f}" if p < .1 else f"{p:.2f}"
@@ -216,7 +218,7 @@ if __name__ == "__main__":
     F, S, ch = pd.read_csv(E.RES / "metrics_fold.csv"), pd.read_csv(E.RES / "stats.csv"), chance()
     performance(F, ch); forest(S)
     g3 = [MODELS[i:i + 3] for i in (0, 3, 6)]; fu = [m for m in MODELS if m[2] == "fuse" and not m[0].startswith("late")]
-    cv = curves([[g[i] for g in (*g3, fu)] for i in range(3)], "fig8_training_curves", ["Image", "Environment", "Audio", "Fusion"], 6.6)
+    cv = curves([[g[i] for g in (*g3, fu)] for i in range(3)], "fig8_training_curves", ["Image", "Environment", "Audio", "Fusion"], 4.2)
     ab = [(f"fuse_concat-{T}", "A2: concatenation", "fuse"), (f"fuse_gated_fixed-{T}", "A3: fixed gate", "fuse")] + [(f"fuse_gated-{a}", f"A1: {b}", "fuse") for a, b in (("img+env", "image + env."), ("img+aud", "image + audio"), ("env+aud", "env. + audio"))]
     cv = pd.concat([cv, curves([ab], "fig8b_ablation_curves", None, 2.1)])
     out = {"training_curves": cv, "roc_pr": roc_pr(), "ablation": ablation(S), **tables(F, S, ch)}

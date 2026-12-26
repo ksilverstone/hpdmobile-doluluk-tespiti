@@ -61,7 +61,7 @@ def examples(P, share, home="H4"):
 
 def fig1(P, share):
     m = P["meta"]
-    fig = plt.figure(figsize=(7.16, 5.7), layout="constrained")
+    fig = plt.figure(figsize=(7.16, 4.4), layout="constrained")
     top, bot = fig.subfigures(2, 1, height_ratios=[1, 1.75])
     a, b = top.subplots(1, 2, width_ratios=[1.35, 1])
     # (a) sınıf dağılımı
