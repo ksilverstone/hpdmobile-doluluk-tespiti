@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo: evde kaç kişi var?</title>
+<style>
+:root{--ink:#0b0b0b;--mut:#52514e;--line:#dcdad4;--plain:#f1f0ec;--dark:#2b2a28;--c0:#2a78d6;--c1:#eb6834;--c2:#1baf7a;--img:#f2a600;--env:#ee7fac;--aud:#6a4ce2}
+*{box-sizing:border-box}
+html{font-size:clamp(13px,min(1.25vw,2.2vh),22px)}
+body{margin:0;font-family:Arial,Helvetica,sans-serif;color:var(--ink);background:#fff;line-height:1.35}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:.45rem;padding:.4rem .75rem}
+button:hover{background:var(--plain)}
+button[aria-pressed=true]{background:var(--dark);border-color:var(--dark);color:#fff}
+:focus-visible{outline:3px solid var(--c0);outline-offset:2px}
+.page{min-height:100vh;padding:1.1rem 1.6rem;display:grid;gap:1.1rem;grid-template-rows:auto 1fr auto}
+header{display:flex;flex-wrap:wrap;gap:.6rem 1.5rem;align-items:center;justify-content:space-between}
+h1{font-size:1.65rem;margin:0}
+h2{font-size:1rem;margin:0 0 .5rem}
+.tabs{display:flex;flex-wrap:wrap;gap:.4rem}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:2rem;align-items:start}
+.frames{display:grid;grid-template-columns:repeat(5,1fr);gap:.4rem}
+.frames div{aspect-ratio:1;background:var(--plain);border-radius:.3rem;display:grid;place-items:center;color:var(--mut);font-size:.85rem;text-align:center;overflow:hidden}
+.frames canvas{width:100%;height:100%;display:block}
+.charts{display:grid;grid-template-columns:repeat(3,1fr);gap:.9rem;margin-top:1.1rem}
+.charts svg{width:100%;height:auto;display:block}
+.charts text{font-size:14px;fill:var(--mut)}
+.cap{font-size:.88rem;color:var(--mut)}
+.verdict{display:grid;grid-template-columns:auto 1fr 1fr;gap:1.4rem;align-items:center;margin-bottom:1rem}
+.clock{font-size:2.9rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+.ans{border-radius:.6rem;padding:.55rem .9rem}
+.ans b{display:block;font-size:1.55rem;line-height:1.2}
+.rows{display:grid;gap:.42rem}
+.row{display:grid;grid-template-columns:1.3rem 9.2rem minmax(0,1fr) 6.5rem 2.8rem;gap:.7rem;align-items:center}
+.row.sep{border-top:1px solid var(--line);padding-top:.5rem}
+.row small{display:block;color:var(--mut);font-size:.8rem}
+.row input[type=checkbox]{width:1.15rem;height:1.15rem;margin:0;accent-color:var(--dark)}
+.row input[type=range]{width:100%;accent-color:var(--dark)}
+.bar{display:flex;height:1.75rem;border-radius:.25rem;overflow:hidden;background:var(--plain)}
+.bar i{font-style:normal;font-size:.88rem;display:grid;place-items:center;overflow:hidden;border-right:2px solid #fff}
+.bar i:last-child{border:0}
+.off .bar{opacity:.25}
+.num{font-variant-numeric:tabular-nums;text-align:right}
+.tools{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:.8rem}
+.legend{display:flex;gap:1rem;font-size:.92rem}
+.legend span::before{content:"";display:inline-block;width:.85rem;height:.85rem;border-radius:.15rem;margin-right:.35rem;vertical-align:-.08rem;background:var(--k)}
+.time{display:grid;grid-template-columns:9.5rem minmax(0,1fr) 9.5rem;gap:.3rem .8rem;align-items:center}
+.strip{position:relative;height:1.35rem;cursor:pointer}
+.strip canvas{width:100%;height:100%;display:block;border-radius:.2rem}
+.strip::after{content:"";position:absolute;top:-.2rem;bottom:-.2rem;left:var(--at);width:3px;margin-left:-1.5px;background:var(--ink);box-shadow:0 0 0 1.5px #fff}
+.time input{width:100%;margin:0;accent-color:var(--dark)}
+.hours{display:flex;justify-content:space-between;font-size:.85rem;color:var(--mut)}
+.foot{display:flex;flex-wrap:wrap;gap:.5rem 1.2rem;align-items:center;justify-content:space-between;margin-bottom:.6rem}
+@media (max-width:820px){main{grid-template-columns:1fr}.verdict{grid-template-columns:1fr 1fr}.clock{grid-column:1/-1}.row{grid-template-columns:1.3rem 6rem minmax(0,1fr) 2.8rem}.row input[type=range]{grid-column:2/-1;grid-row:2}.time{grid-template-columns:5rem minmax(0,1fr) 5rem}}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>Evde kaç kişi var? Modelin hiç görmediği evler</h1>
+  <div class="tabs" id="tabs" role="group" aria-label="Ev seç"></div>
+</header>
+<main>
+  <section>
+    <h2>Modelin gördüğü <span class="cap" id="where"></span></h2>
+    <div class="frames" id="frames"></div>
+    <div class="charts" id="charts"></div>
+    <p class="cap">Her çizgi bir sensör kutusu. Görüntü ve ses o ana, sıcaklık ve ışık son 30 dakikaya ait.</p>
+  </section>
+  <section>
+    <div class="verdict">
+      <div class="clock" id="clock"></div>
+      <div class="ans" id="truth"></div>
+      <div class="ans" id="late" aria-live="polite"></div>
+    </div>
+    <div class="rows" id="rows"></div>
+    <div class="tools">
+      <button id="reset">Seçilen ağırlıklara dön</button>
+      <span class="cap" id="hint"></span>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="foot">
+    <div class="tools" style="margin:0">
+      <button id="play">Günü oynat</button><button id="prev">Önceki hata</button><button id="next">Sonraki hata</button>
+      <span class="cap">Klavye: ← → 5 dakika, boşluk oynat/durdur</span>
+    </div>
+    <div class="legend"><span style="--k:var(--c0)">0 kişi</span><span style="--k:var(--c1)">1 kişi</span><span style="--k:var(--c2)">2+ kişi</span></div>
+  </div>
+  <div class="time" id="time"></div>
+</footer>
+</div>
+<script>
+"use strict";
+const DAYS = /*DATA*/null;
+const NAME = ["0 kişi", "1 kişi", "2+ kişi"], COL = ["#2a78d6", "#eb6834", "#1baf7a"], MODS = ["img", "env", "aud"], MCOL = ["#f2a600", "#ee7fac", "#6a4ce2"];
+const TITLE = {img: "Görüntü", env: "Ortam", aud: "Ses", late: "Late füzyon", gated: "Gated füzyon", hour: "Yalnız saat"};
+const $ = id => document.getElementById(id);
+let day, at, w, on, timer = null, sprite, aud;
+
+const probs = (k, i) => day.p[k].slice(3 * i, 3 * i + 3).map(v => v / 1e5);
+const best = p => p.indexOf(Math.max(...p));
+/* src/late.py blend(): kapalı modalitenin ağırlığı kalanlara orantılı dağıtılır; kalan ağırlık 0 ise eşit bölünür */
+function weights() {
+  const k = w.map((v, j) => on[j] ? v : 0), s = k.reduce((a, b) => a + b, 0), n = on.filter(Boolean).length;
+  return s > 1e-9 ? k.map(v => v / s) : on.map(v => n ? v / n : 0);
+}
+function late(i, a = weights()) {
+  const P = MODS.map(m => probs(m, i));
+  return [0, 1, 2].map(c => P[0][c] * a[0] + P[1][c] * a[1] + P[2][c] * a[2]);
+}
+const isDefault = () => on.every(Boolean) && w.every((v, j) => Math.abs(v - day.alpha[j]) < 1e-9);
+const clock = i => { const m = day.first + 5 * i; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+
+function line(series, x0, x1, unit, title, color, range) {
+  const v = series.flat().filter(a => a !== null), W = 220, H = 190, L = 48, B = 24, T = 26;
+  let [lo, hi] = range || (v.length ? [Math.min(...v), Math.max(...v)] : [0, 1]);
+  if (hi - lo < 1) { hi += .5; lo -= .5; }
+  const X = (i, n) => L + (W - L - 4) * i / (n - 1), Y = a => T + (H - B - T) * (hi - a) / (hi - lo);
+  const paths = series.map(s => { let d = "", pen = 0; s.forEach((a, i) => { if (a === null) { pen = 0; return; } d += (pen ? "L" : "M") + X(i, s.length).toFixed(1) + " " + Y(a).toFixed(1); pen = 1; });
+    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/>`; }).join("");
+  const f = a => Math.abs(a) >= 100 ? Math.round(a).toLocaleString("tr") : a.toFixed(1).replace(".", ",");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${title}"><text x="${L}" y="14" style="font-weight:700;fill:#0b0b0b">${title}</text>
+    <path d="M${L} ${T}V${H - B}H${W - 4}" fill="none" stroke="#b9b7b1"/><text x="${L - 4}" y="${T + 8}" text-anchor="end">${f(hi)}</text><text x="${L - 4}" y="${H - B}" text-anchor="end">${f(lo)}</text>
+    <text x="${L}" y="${H - 6}">${x0}</text><text x="${W - 4}" y="${H - 6}" text-anchor="end">${x1}</text>${v.length ? paths : `<text x="${(W + L) / 2}" y="100" text-anchor="middle">kayıt yok</text>`}</svg>`;
+}
+
+function bar(p) {
+  return `<div class="bar" role="img" aria-label="${p.map((v, c) => NAME[c] + " " + v.toFixed(2)).join(", ")}">${p.map((v, c) => `<i style="width:${100 * v}%;background:${COL[c]};${c == 0 ? "color:#fff" : ""}">${v >= .13 ? v.toFixed(2).replace(".", ",") : ""}</i>`).join("")}</div>`;
+}
+
+function buildRows() {                                   // satırlar bir kez kurulur; kaydırıcı sürüklenirken yeniden çizilmez
+  $("rows").innerHTML = MODS.map((m, j) => `<div class="row" id="r-${m}"><input type="checkbox" ${on[j] ? "checked" : ""} aria-label="${TITLE[m]} açık" data-on="${j}">
+      <div><b>${TITLE[m]}</b><small>${day.enc[j]}</small></div><div class="b"></div><input type="range" min="0" max="1" step="0.05" value="${w[j]}" aria-label="${TITLE[m]} ağırlığı" data-w="${j}"><span class="num"></span></div>`).join("") +
+    ["late", "gated", "hour"].map((m, j) => `<div class="row ${j ? "" : "sep"}" id="r-${m}"><span></span><div><b>${TITLE[m]}</b><small>${["şu an hesaplanıyor", "kayıtlı tahmin", "sensör kullanmaz"][j]}</small></div><div class="b"></div><span></span><span class="num"></span></div>`).join("");
+}
+
+function strips() {
+  const a = weights(), n = day.y.length, L = day.y.map((_, i) => best(late(i, a))), H = day.y.map((_, i) => best(probs("hour", i)));
+  const ok = s => s.filter((v, i) => v === day.y[i]).length;
+  day.now = L;
+  [["y", day.y], ["late", L], ["hour", H]].forEach(([k, s]) => {
+    const c = $("s-" + k), g = c.getContext("2d"); c.width = n; c.height = 1;
+    s.forEach((v, i) => { g.fillStyle = COL[v]; g.fillRect(i, 0, 1, 1); });
+    if (k !== "y") $("n-" + k).textContent = `${ok(s)} / ${n} doğru`;
+  });
+}
+
+function draw() {
+  const i = at, a = weights(), p = late(i, a), y = day.y[i], g = best(p);
+  $("clock").textContent = clock(i);
+  $("where").textContent = `· ${day.home}, ${day.date}`;
+  const fill = (id, c, head, sub) => { const e = $(id); e.style.background = COL[c]; e.style.color = c == 0 ? "#fff" : "#0b0b0b"; e.innerHTML = `${head}<b>${NAME[c]}</b>${sub}`; };
+  fill("truth", y, "Gerçek", y == 2 ? `evde ${day.number[i]} kişi` : "etiket");
+  if (on.some(Boolean)) fill("late", g, "Late füzyon", `güven ${p[g].toFixed(2).replace(".", ",")} · ${g === y ? "✓ doğru" : "✗ yanlış"}`);
+  else { $("late").style.background = "#f1f0ec"; $("late").style.color = "#0b0b0b"; $("late").innerHTML = "Late füzyon<b>Karar yok</b>en az bir modalite aç"; }
+  for (let h = 0; h < 5; h++) {
+    const e = $("frames").children[h];
+    if (h < day.hubs && day.imgok[i * day.hubs + h]) {
+      if (!e.firstElementChild) e.innerHTML = `<canvas width="32" height="32" role="img" aria-label="Kutu ${h + 1} kamerası"></canvas>`;
+      if (sprite.complete) e.firstElementChild.getContext("2d").drawImage(sprite, 32 * h, 32 * i, 32, 32, 0, 0, 32, 32);
+    } else e.textContent = h < day.hubs ? "kare yok" : "kutu yok";
+  }
+  const m = day.first + 5 * i, cut = s => s.map(r => r.slice(m, m + 31)), k = day.hubs, [lo, hi] = day.audr, A = [];
+  for (let h = 0; h < k; h++) A.push(Array.from(aud.subarray((i * k + h) * 40, (i * k + h + 1) * 40), v => v === 255 ? null : lo + v / 254 * (hi - lo)));
+  $("charts").innerHTML = line(cut(day.temp), "−30 dk", "şimdi", "", "Sıcaklık (°C)", MCOL[1]) + line(cut(day.light), "−30 dk", "şimdi", "", "Işık (lüks)", MCOL[1]) + line(A, "0", "10 sn", "", "Ses zarfı (log)", MCOL[2], day.audr);
+  MODS.forEach((id, j) => { const r = $("r-" + id); r.classList.toggle("off", !on[j]); r.querySelector(".b").innerHTML = bar(probs(id, i)); r.querySelector(".num").textContent = "%" + Math.round(100 * a[j]); });
+  $("r-late").querySelector(".b").innerHTML = on.some(Boolean) ? bar(p) : bar([0, 0, 0]);
+  $("r-gated").querySelector(".b").innerHTML = bar(probs("gated", i)); $("r-hour").querySelector(".b").innerHTML = bar(probs("hour", i));
+  $("hint").textContent = isDefault() ? "Ağırlıklar doğrulama evinde seçildi." : "Ağırlıklar elle değiştirildi; makaledeki sonuç değildir.";
+  $("slider").value = i; $("slider").setAttribute("aria-valuetext", clock(i));
+  $("time").style.setProperty("--at", (100 * (i + .5) / day.y.length) + "%");
+}
+
+function go(i) { at = Math.max(0, Math.min(day.y.length - 1, i)); draw(); }
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "Günü oynat"; }
+function play() { if (timer) return stop(); if (at >= day.y.length - 1) at = 0; $("play").textContent = "Durdur"; timer = setInterval(() => { at >= day.y.length - 1 ? stop() : go(at + 1); }, 180); }
+function jump(s) { stop(); for (let i = at + s; i >= 0 && i < day.y.length; i += s) if (day.now[i] !== day.y[i]) return go(i); }
+function defaults() { w = [...day.alpha]; on = [true, true, true]; buildRows(); strips(); draw(); }
+
+function open(k) {
+  stop(); day = DAYS[k]; at = day.open ?? 144;
+  [...$("tabs").children].forEach((b, j) => b.setAttribute("aria-pressed", j === k));
+  aud = Uint8Array.from(atob(day.aud), c => c.charCodeAt(0));
+  sprite = new Image(); sprite.onload = draw; sprite.src = day.img;
+  $("slider").max = day.y.length - 1;
+  defaults();
+}
+
+$("tabs").innerHTML = DAYS.map(d => `<button aria-pressed="false">${d.label}</button>`).join("");
+$("frames").innerHTML = "<div></div>".repeat(5);
+$("time").innerHTML = [["y", "Gerçek"], ["late", "Late füzyon"], ["hour", "Yalnız saat"]].map(([k, t]) => `<b>${t}</b><div class="strip"><canvas id="s-${k}"></canvas></div><span class="num cap" id="n-${k}"></span>`).join("") +
+  `<span></span><div><input type="range" id="slider" min="0" step="1" aria-label="Günün saati"><div class="hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div><span class="cap" style="text-align:right">yalnız bu gün</span>`;
+[...$("tabs").children].forEach((b, k) => b.onclick = () => open(k));
+$("slider").oninput = e => { stop(); go(+e.target.value); };
+document.querySelectorAll(".strip").forEach(s => s.onclick = e => { stop(); const r = s.getBoundingClientRect(); go(Math.floor((e.clientX - r.left) / r.width * day.y.length)); });
+$("rows").addEventListener("input", e => { const d = e.target.dataset; if (d.on) on[d.on] = e.target.checked; else if (d.w) w[d.w] = +e.target.value; else return; strips(); draw(); });
+$("play").onclick = play; $("prev").onclick = () => jump(-1); $("next").onclick = () => jump(1); $("reset").onclick = defaults;
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input[type=range]") && e.target.id !== "slider") return;
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); stop(); go(at + (e.key === "ArrowRight" ? 1 : -1)); }
+  else if (e.key === " " && !e.target.matches("button,input[type=checkbox]")) { e.preventDefault(); play(); }
+});
+open(0);
+</script>
+</body>
+</html>

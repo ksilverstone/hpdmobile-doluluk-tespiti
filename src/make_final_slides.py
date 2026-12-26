@@ -417,14 +417,15 @@ stat(s, 9.3, 4.85, 3.5, pct(AG.loc[0, "share"]), "pencerelerde üç modalite bir
 
 assert (CASE["pred_img"], CASE["pred_env"], CASE["pred_aud"], CASE["pred_late"], CASE["y"]) == (2, 2, 2, 2, 0)
 s = new("Örnek çıktı: boş evde üç modalite birden “2+” diyor", f"""
-Bu, modelin gerçek bir çıktısı: H6 evi, 1 Kasım, saat 17.09. Evde kimse yok, ama late füzyon yüzde {100 * CASE['conf']:.0f} güvenle iki ve üzeri kişi diyor. Sağdaki çubuklar her modalitenin kararı. Üçü de aynı yanlışa gidiyor: ortam neredeyse
-yüzde yüz emin, ses de oldukça emin; görüntü kararsız. Üç kaynak da yanılınca füzyonun düzeltecek bir bilgisi kalmıyor. Bu örneği işime geldiği için seçmedim: seçme kuralını örneklere bakmadan yazdım, bu boş evlerdeki en emin hata.
-Aynı çıktıyı kayıtlı tahminlerden tek komutla yeniden üretebiliyorum.""", 60)
+[DEMO: reports/demo.html sunumdan önce tarayıcıda açık olsun, "Slayt 14 örneği" düğmesine bas. Açılmazsa aynı şeyi bu slayttan anlat.]
+Bu, modelin gerçek bir çıktısı: H6 evi, 1 Kasım, saat 17.09. Evde kimse yok, ama late füzyon yüzde {100 * CASE['conf']:.0f} güvenle iki ve üzeri kişi diyor. Üç modalite de aynı yanlışa gidiyor: ortam neredeyse
+yüzde yüz emin, ses de oldukça emin; görüntü kararsız. [Ortam ile sesin kutusunu kapat.] Yalnız görüntüyü bıraksam bile karar değişmiyor; kaynakların hepsi yanılınca füzyonun düzeltecek bir bilgisi kalmıyor.
+[Alttaki şeridi göster.] Bütün gün boyunca da model iki ve üzeri demiş. Bu örneği işime geldiği için seçmedim: kuralı örneklere bakmadan yazdım, boş evlerdeki en emin hata bu.""", 75)
 picture(s, "err_cases_confident", M, 1.2, W - 2 * M, 3.05, "Input and class probabilities of sample H6_178974", (0, .345))
 for i, (m, k, a) in enumerate([("Image", "img", "Görüntü"), ("Environment", "env", "Ortam"), ("Audio", "aud", "Ses")]):
     card(s, M + i * 2.75, 4.65, 2.55, 1.3, [(a, dict(size=16, bold=True)), f"“2+” olasılığı: {tr(CASE[f'{k}_p2'], 2)}"], 15, MOD[m][1], line=MOD[m][0], gap=3)
 card(s, M + 3 * 2.75 + .2, 4.65, W - 2 * M - 3 * 2.75 - .2, 1.3, [("Late füzyon: 2+", dict(size=18, bold=True)), f"güven {tr(CASE['conf'], 2)}; gerçek: 0 kişi"], 15, DARK, WHITE, gap=3)
-text(s, M, 6.25, 12, .6, "Örnek, bakılmadan önce yazılan kuralla seçildi: boş evlerdeki en emin hata. Yeniden üretmek için: python src/errors.py", 14, MUTED)
+text(s, M, 6.25, 12, .6, "Örnek, bakılmadan önce yazılan kuralla seçildi: boş evlerdeki en emin hata. Canlı demo: reports/demo.html", 14, MUTED)
 
 s = new("Sonuç: önce evden eve taşınan bilgi gerekiyor", f"""
 Toparlarsam: tek modaliteler yeni evde kişi sayısını ayırt edemedi. Füzyonun daha iyi olduğuna kanıt bulamadım, çünkü birleştirdiğim üç kaynak da yeni evde zayıftı. Yalnız saate bakan model hepsini geçti. En önemli sınırlılığım da bu:
