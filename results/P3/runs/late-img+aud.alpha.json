@@ -1,0 +1,50 @@
+{
+ "models": [
+  "img:best",
+  "aud:best"
+ ],
+ "encoders_per_fold": {
+  "0": {
+   "img": "resnet50",
+   "aud": "patchtst"
+  },
+  "1": {
+   "img": "vit_small",
+   "aud": "tcn"
+  },
+  "2": {
+   "img": "vit_small",
+   "aud": "patchtst"
+  },
+  "3": {
+   "img": "vit_small",
+   "aud": "tcn"
+  },
+  "4": {
+   "img": "vit_small",
+   "aud": "patchtst"
+  }
+ },
+ "alpha_per_fold": {
+  "0": {
+   "img": 0.0,
+   "aud": 1.0
+  },
+  "1": {
+   "img": 0.25,
+   "aud": 0.75
+  },
+  "2": {
+   "img": 0.55,
+   "aud": 0.45
+  },
+  "3": {
+   "img": 1.0,
+   "aud": 0.0
+  },
+  "4": {
+   "img": 0.0,
+   "aud": 1.0
+  }
+ }
+}

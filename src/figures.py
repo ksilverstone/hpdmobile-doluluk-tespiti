@@ -1,11 +1,12 @@
-"""Sonuç grafikleri (yönerge R§5.1, R§8, R§9, R§11) → reports/figures/final/{fig9_performance,roc_pr,ablation,forest}.{pdf,png}
+"""Sonuç grafikleri (yönerge R§5.1, R§8, R§9, R§11) → reports/figures/final/{fig8_training_curves,fig8b_ablation_curves,fig9_performance,roc_pr,ablation,forest}.{pdf,png}
 
     RESULTS_DIR=results/P3 python src/evaluate.py    önce metrik tabloları
     python src/figures.py                            sonra grafikler (+ results/P3/tables/*.csv)
 
-Girdi: metrics_fold.csv, stats.csv ve kayıtlı test tahminleri. Hiçbir sayı elle yazılmaz.
+Girdi: metrics_fold.csv, stats.csv, kayıtlı test tahminleri ve koşu kayıtları (runs/*/fold*.json). Hiçbir sayı elle yazılmaz.
 Renk anlamı bütün makalede aynı (schemes.py): sarı = görüntü, pembe = ortam, mor = ses, koyu = füzyon, gri = referans.
 """
+import json
 import os
 import sys
 from pathlib import Path
@@ -42,6 +43,54 @@ def chance():
         p = p[p >= .01]
         r.append((2 * p / 3 / (p + 1 / 3)).mean())
     return np.mean(r)
+
+
+def selected(m):
+    """Modelin beş kattaki seçilmiş koşularının kaydı (seçim: o katın doğrulama evinde en iyi öğrenme hızı)."""
+    ch = json.loads((E.RES / "runs" / f"{m}.selected.json").read_text())
+    return [json.loads((E.RES / "runs" / f"{m}@hp{ch[str(k)]}" / f"fold{k}.json").read_text()) for k in range(5)]
+
+
+def cost(m):
+    """Kat başına (parametre M, eğitim dk, çıkarım ms/örnek). Late füzyon ayrıca eğitilmez: o katta seçilen üç tekli modelin toplamı."""
+    if m.startswith("late"):
+        a = json.loads((E.RES / "runs" / f"{m}.alpha.json").read_text())
+        return np.array([np.sum([cost(f"{mo}_{arch}")[k] for mo, arch in a["encoders_per_fold"][str(k)].items()], 0) for k in range(5)])
+    return np.array([[d["params_total"] / 1e6, d["train_sec"] / 60, d["infer_ms_per_sample"]] for d in selected(m)])
+
+
+def curves(cells, name, f1_rows, h):
+    """Fig. 8: eğitim/doğrulama kaybı, epoch başına; kalın çizgi 5 katın ortalaması, bant en düşük–en yüksek kat.
+    Üçgen: katların seçilen (doğrulama Macro-F1'i en yüksek) epoch'u. f1_rows: altta doğrulama Macro-F1'i çizilecek gruplar."""
+    nr, nc = len(cells), len(cells[0]); fig, ax = plt.subplots(nr + bool(f1_rows), nc, figsize=(7.16, h), layout="constrained", sharex=True, squeeze=False)
+    R, x = [], np.arange(1, 21)
+    for i, row in enumerate(cells):
+        for j, (m, n, g) in enumerate(row):
+            H = [d["history"] for d in selected(m)]; q = ax[i, j]
+            assert all(len(v) == 20 for v in H), m
+            tr, va, f1 = (np.array([[e[k] for e in v] for v in H]) for k in ("train_loss", "val_loss", "val_macro_f1"))
+            for v, ls in ((tr, "-"), (va, (0, (3, 1.2)))):
+                q.fill_between(x, v.min(0), v.max(0), color=C[g], alpha=.16, lw=0); q.plot(x, v.mean(0), color=C[g], ls=ls, lw=1.5)
+            q.axhline(np.log(3), color=MUTED, lw=.8, ls=":")
+            best = f1.argmax(1) + 1; u, c = np.unique(best, return_counts=True)
+            q.scatter(u, np.full(len(u), .06), marker="^", s=9 * c, color=INK, transform=q.get_xaxis_transform(), zorder=5, clip_on=False)
+            q.set_title(n if g == "fuse" else f"{GROUP[g]} – {n}", fontsize=7); lim = (.04, 9); assert lim[0] < min(tr.min(), va.min()) and max(tr.max(), va.max()) < lim[1], (m, tr.min(), va.max())
+            q.set(yscale="log", ylim=lim, yticks=[.1, .3, 1, 3], yticklabels=["0.1", "0.3", "1", "3"]); q.minorticks_off(); q.grid(axis="y")
+            R.append((m, tr[:, -1].mean(), va.min(1).mean(), va[:, -1].mean(), np.median(va.argmin(1) + 1), (va.argmin(1) < 3).sum(), *best))
+            if f1_rows:
+                b = ax[-1, j]; b.plot(x, f1.mean(0), color=C[g], lw=1.5, ls=["-", (0, (4, 1.5)), (0, (1, 1.2))][i], label=n); b.set_ylim(.1, .5)
+    for q in ax[-1]:
+        q.set(xlabel="Epoch", xticks=[1, 5, 10, 15, 20])
+    for i in range(nr):
+        ax[i, 0].set_ylabel("Loss (log scale)")
+    if f1_rows:
+        ax[-1, 0].set_ylabel("Validation Macro-F1")
+        for q, t in zip(ax[-1], f1_rows):
+            q.set_title(f"{t}: validation score", fontsize=7); q.grid(axis="y"); q.legend(fontsize=5.8, loc="lower right", handlelength=2.2, labelspacing=.2, borderaxespad=.1)
+    fig.supxlabel("Loss: solid = training, dashed = validation home; line = mean of 5 folds, band = min–max; dotted = loss of a uniform guess (ln 3).\n"
+                  "Triangles: epochs kept in the five folds (highest validation Macro-F1; size = number of folds).", fontsize=6.3, color=MUTED)
+    save(fig, name)
+    return pd.DataFrame(R, columns=["model_id", "final_train_loss", "min_val_loss", "final_val_loss", "median_epoch_of_min_val_loss", "folds_min_val_loss_in_first_3", *[f"kept_epoch_fold{k}" for k in range(5)]])
 
 
 def performance(F, ch):
@@ -151,7 +200,11 @@ def tables(F, S, ch):
         d, r = F[F["model_id"] == m], {"Configuration": f"{GROUP[g]} – {n}"}
         for k, lab in [("macro_f1", "Macro-F1"), ("accuracy", "Accuracy"), ("balanced_accuracy", "Balanced acc."), ("weighted_f1", "Weighted F1"), ("roc_auc_ovr_macro", "ROC-AUC"), ("pr_auc_macro", "PR-AUC")]:
             r[lab] = f"{d[k].mean():.3f} ± {d[k].std(ddof=1):.3f}"
-        R.append(r | {"Macro-F1 (pooled)": f"{P.loc[m, 'macro_f1_pooled']:.3f}"})
+        r["Macro-F1 (pooled)"] = f"{P.loc[m, 'macro_f1_pooled']:.3f}"
+        if g != "ref":
+            c = cost(m); lo, hi = c[:, 0].min(), c[:, 0].max()
+            r |= {"Params (M)": f"{lo:.2f}" if hi - lo < .005 else f"{lo:.2f}–{hi:.2f}", "Training (min/fold)": f"{c[:, 1].mean():.1f}", "Inference (ms/sample)": f"{c[:, 2].mean():.2f}"}
+        R.append(r)
     R.append({"Configuration": "Reference – uniform random guess", "Macro-F1": f"{ch:.3f}"})
     St = pd.DataFrame({"Comparison": S["comparison"].map(LABEL), "Metric": "Macro-F1 (mean of 5 folds)", "Δ (pp)": (100 * S["delta"]).round(1), "95% CI (pp)": [f"[{100 * a:.1f}, {100 * b:.1f}]" for a, b in zip(S["ci_low"], S["ci_high"])],
                        "Test": "paired day-swap permutation", "p": S["p"], "Holm p": S["p_holm"], "Bootstrap p (sensitivity)": S["p_boot"], "Effect size": [f"{d:.1f} pp; odds ratio {o:.2f}" for d, o in zip(100 * S["delta"], S["odds_ratio"])],
@@ -162,7 +215,11 @@ def tables(F, S, ch):
 if __name__ == "__main__":
     F, S, ch = pd.read_csv(E.RES / "metrics_fold.csv"), pd.read_csv(E.RES / "stats.csv"), chance()
     performance(F, ch); forest(S)
-    out = {"roc_pr": roc_pr(), "ablation": ablation(S), **tables(F, S, ch)}
+    g3 = [MODELS[i:i + 3] for i in (0, 3, 6)]; fu = [m for m in MODELS if m[2] == "fuse" and not m[0].startswith("late")]
+    cv = curves([[g[i] for g in (*g3, fu)] for i in range(3)], "fig8_training_curves", ["Image", "Environment", "Audio", "Fusion"], 6.6)
+    ab = [(f"fuse_concat-{T}", "A2: concatenation", "fuse"), (f"fuse_gated_fixed-{T}", "A3: fixed gate", "fuse")] + [(f"fuse_gated-{a}", f"A1: {b}", "fuse") for a, b in (("img+env", "image + env."), ("img+aud", "image + audio"), ("env+aud", "env. + audio"))]
+    cv = pd.concat([cv, curves([ab], "fig8b_ablation_curves", None, 2.1)])
+    out = {"training_curves": cv, "roc_pr": roc_pr(), "ablation": ablation(S), **tables(F, S, ch)}
     (E.RES / "tables").mkdir(exist_ok=True)
     for k, d in out.items():
         d.to_csv(E.RES / "tables" / f"{k}.csv", index=False, float_format="%.4f"); print(f"\n== {k}\n{d.round(3).to_string(index=False)}")
