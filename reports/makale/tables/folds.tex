@@ -1,0 +1,12 @@
+% src/paper_tables.py üretir, elle değiştirme
+\begin{tabular}{@{}rllllll@{}}
+\toprule
+Fold & Test & Val. & Training & Image enc. & Env. enc. & Audio enc. \\
+\midrule
+1 & H1 & H5 & H2, H3, H4, H6 & ResNet-50 & TCN & PatchTST \\
+2 & H3 & H5 & H1, H2, H4, H6 & ViT-S/16 & TCN & TCN \\
+3 & H4 & H5 & H1, H2, H3, H6 & ViT-S/16 & TCN & PatchTST \\
+4 & H5 & H4 & H1, H2, H3, H6 & ViT-S/16 & TCN & TCN \\
+5 & H2+H6 & H5 & H1, H3, H4 & ViT-S/16 & TCN & PatchTST \\
+\bottomrule
+\end{tabular}

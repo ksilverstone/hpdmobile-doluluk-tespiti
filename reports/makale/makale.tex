@@ -1,0 +1,234 @@
+% Final makalesi. Derleme: XeLaTeX (ör. tectonic makale.tex). Metin Türkçe; şekil ve tablo yazıları İngilizce (yönerge R§10).
+% Durum: Bölüm 1-4 yazıldı. Özet, 5 (Bulgular), 6 (Tartışma), 7 (Sonuç) ve ekler henüz yazılmadı.
+\documentclass[conference]{IEEEtran}
+\usepackage{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Language=Turkish]
+\usepackage[turkish,shorthands=off]{babel}
+\addto\captionsturkish{\renewcommand{\figurename}{Fig.}\renewcommand{\tablename}{TABLE}\renewcommand{\refname}{Kaynaklar}}
+\usepackage{amsmath,amssymb,graphicx,booktabs,url,cite}
+\graphicspath{{../figures/final/}}
+% İngilizce altyazılar: Türkçe küçük-büyük harf kuralı (i→İ) İngilizce sözcüklere uygulanmasın
+\newcommand{\encaption}[1]{\caption[#1]{{\addfontfeatures{Language=English}#1}}}
+
+\begin{document}
+\title{Görülmemiş Evlerde Çok Modlu Doluluk Tespiti:\\Görüntü, Ortam ve Ses Füzyonunun Ev Bazlı Değerlendirilmesi}
+\author{\IEEEauthorblockN{Kerem Emre Gümüştaş}\IEEEauthorblockA{Derin Öğrenme Dersi Final Projesi\\Öğrenci No: 231307084}}
+\maketitle
+
+% TODO Özet (150-250 sözcük, gerçek sayılarla) ve 4-6 anahtar kelime: bulgular yazıldıktan sonra.
+
+\section{Giriş}
+Binalar küresel enerji talebinin yaklaşık \%30'unu oluşturur; bunun yaklaşık \%70'i konutlardadır ve gelişmiş ekonomilerde konut enerjisinin yaklaşık \%70'i mekân ve su ısıtmaya gider \cite{iea2025}. Evde kimse yokken ısıtma ve soğutmayı kısmak bu tüketimi azaltabilir, ancak kazanç doluluğun doğru algılanmasına bağlıdır. Sekiz evin sensör verisiyle yapılan bir benzetimde doluluğa duyarlı termostat ortalama \%28 tasarruf sağlamış, benzer sensörler kullanan ticari yöntem ise evlerin dördünde tüketimi artırmıştır \cite{lu2010thermostat}. Tek evde 20 ay süren bir saha çalışmasında ticari doluluk sensörü uyuyan kişileri algılayamamış, gece yarısı yanlış negatif oranı \%100'e yaklaşmıştır \cite{pang2025field}.
+
+Bu örnekler tek bir algılayıcının kör noktalarını gösterir. Kamera karanlıkta ve görüş alanı dışında işe yaramaz; mikrofon sessizce oturan ya da uyuyan kişiyi duymaz; sıcaklık ve nem yavaş değişir ve evin ısıtma düzeninden etkilenir. Üç kaynağın kör noktaları farklı olduğu için birlikte kullanılmaları makul bir hipotezdir. Asıl zorluk ise uygulamadadır: bir cihaz, verisi eğitimde hiç bulunmayan bir eve kurulur. Bu nedenle bu çalışmada her model, eğitimde ve ayar seçiminde hiç görmediği evlerde sınanmıştır.
+
+Görev, 10 saniyelik bir pencerede evdeki kişi sayısını üç sınıftan birine (0, 1, 2+) atamaktır. Araştırma soruları şunlardır:
+\begin{itemize}
+\item \textbf{AS1:} Görüntü, ortam ve ses tek başına, görülmemiş bir evde kişi sınıfını ne ölçüde ayırt eder?
+\item \textbf{AS2:} Füzyon en iyi tek modaliteyi geçer mi; hangi koşulda yarar sağlar?
+\item \textbf{AS3:} Hangi modalitenin, birleştirme biçiminin ve ağırlıklandırmanın katkısı vardır?
+\item \textbf{AS4:} Bir modalite eksildiğinde ne olur ve modeller nerede yanılır?
+\end{itemize}
+
+Çalışmanın katkıları: (i) aynı veri, bölme ve seçim kuralı altında dokuz tek modalite modeli ile dört füzyon yönteminin ev bazlı karşılaştırması; (ii) modalite, etkileşim ve ağırlıklandırma katkısını ayıran ablasyonlar; (iii) ardışık dakikaların bağımlılığını hesaba katan, günleri yeniden örnekleyen istatistiksel analiz; (iv) yalnız günün saatini kullanan basit bir modelle karşılaştırma ve bu karşılaştırmanın ortaya koyduğu sınırlılıkların açıkça raporlanması.
+
+\section{İlgili Çalışmalar}
+\subsection{Konutlarda Doluluk Tespiti}
+Kullandığımız HPDmobile veri seti, altı evden toplanan görüntü, ses ve ortam ölçümlerini içerir \cite{jacoby2021dataset}. Veri setini toplayan ekip görüntüde az örnekle öğrenme, seste rastgele orman ve ortam verisinde uzamsal-zamansal örüntü ağı kullanmış, kararları VEYA kapısıyla birleştirerek üç evde \%95,0--95,7 doğruluk bildirmiştir \cite{tan2022fusion}. Bu çalışmanın hedefi ikilidir (var/yok) ve görüntüleri, yayımlanan $32\times32$ sürümden daha yüksek çözünürlüklüdür ($112\times112$). Aynı veri üzerindeki doktora tezinde anlık ölçümler önceki doluluk tahminleriyle birleştirilmiş ve ortalama \%78 doğruluk elde edilmiştir; yalnız saat ve hafta içi/sonu bilgisini kullanan model \%71'e ulaşmıştır \cite{jacoby2021thesis}. Günün saatinin bu veride güçlü bir referans olduğu buradan da görülmektedir.
+
+\subsection{Görülmemiş Ortama Genelleme}
+Chae ve Son, HPDmobile ses zarflarıyla her seferinde bir evi dışarıda bırakmış; önceden eğitilmiş zamansal model 0,752, saati de içeren elle çıkarılmış özelliklerle lojistik regresyon 0,748 AUC vermiştir. Aynı ağ uçtan uca eğitildiğinde AUC 0,68--0,71'e düşmüştür \cite{chae2026sound}. Beş açık veri setini kapsayan başka bir çalışmada hedef veri seti dışarıda bırakılınca F1 0,68--0,76'dan yaklaşık 0,50'ye inmiş, CNN-LSTM ve alan uyarlama bu farkı kapatmamıştır \cite{kumari2026unseen}. Genel alan genelleme yazınında da model seçiminin nasıl yapıldığının sonucu belirgin biçimde etkilediği, dikkatle ayarlanan basit eğitimin özel yöntemlerle yarıştığı gösterilmiştir \cite{gulrajani2020domainbed}.
+
+\subsection{Çok Modlu Füzyon}
+Füzyon yöntemleri çoğunlukla bilginin birleştiği yere göre ayrılır: özellik düzeyinde (early), karar düzeyinde (late) ve ikisinin karışımı \cite{baltrusaitis2019}. Çapraz dikkat, bir modalitenin parçalarının diğerlerinin parçalarına bakmasını sağlar \cite{vaswani2017attention}. Kapılı birimler her modalitenin ağırlığını örneğe göre öğrenir \cite{arevalo2017gmu}. Eğitimde modaliteleri rastgele gizlemek, eksik kanala dayanıklılığı artırmak için önerilmiştir \cite{neverova2016moddrop}.
+
+\subsection{Boşluk ve Tercih Gerekçesi}
+Tablo~\ref{tab:related} çalışmaları özetler. İncelediğimiz çalışmalar arasında HPDmobile'da üç modaliteyi derin füzyonla birleştirip kişi sayısı sınıfını görülmemiş evlerde ölçen bir çalışmaya rastlamadık. Hedef, bölme ve ölçüler farklı olduğu için tablodaki sonuçlar birbiriyle doğrudan kıyaslanamaz.
+
+\begin{table*}[t]
+\centering
+\encaption{Related studies on occupancy detection. Results are not directly comparable because targets, splits and metrics differ.}
+\label{tab:related}
+\footnotesize
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Study & Data & Method & Target & Reported result \\
+\midrule
+Tan et al. \cite{tan2022fusion} & HPDmobile; image, audio, environment & Modality-specific models, OR gate & Occupied / empty & Accuracy 95.0--95.7\% (3 homes) \\
+Jacoby \cite{jacoby2021thesis} & HPDmobile; image, audio, environment & Sensor fusion with past predictions & Occupied / empty & Mean accuracy 78\%; time-only model 71\% \\
+Chae and Son \cite{chae2026sound} & HPDmobile; audio & Pre-trained temporal model, unseen home & Occupied / empty & AUC 0.752; hand-crafted features 0.748 \\
+Kumari and Thangam \cite{kumari2026unseen} & 5 public sets; environment & 29 rooms, unseen data set & Occupied / empty & F1 0.68--0.76 within, about 0.50 across sets \\
+This work & HPDmobile; image, audio, environment & 9 unimodal and 4 fusion models, unseen home & 0 / 1 / 2+ people & Macro-F1, Section~\ref{sec:results} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Gereç ve Yöntem}
+\subsection{Veri Toplama}
+HPDmobile, ABD'nin Colorado eyaletindeki Boulder'da altı evde toplanmıştır \cite{jacoby2021dataset}. Her evin ortak alanlarına dört ya da beş kullanılabilir sensör kutusu düşer; yatak odası ve banyoda kutu yoktur. Kutular saniyede bir gri görüntü, kesintisiz 10 saniyelik ses kayıtları ve 10 saniyede bir sıcaklık, bağıl nem, ışık, eCO\textsubscript{2} ve TVOC ölçümü üretir. Mahremiyet için yayımlanan görüntüler $32\times32$ piksele küçültülmüş, ses ise konuşması anlaşılmayan 800 değerlik bir genlik zarfına indirgenmiştir. Şekil~\ref{fig:dataset} evlere göre sınıf dağılımını, eksik veriyi ve her sınıftan bir örneği, Tablo~\ref{tab:dataset} sayıları verir. Sınıflar toplamda dengeliyken evler arasında çok farklıdır: tek kişilik H2'de 2+ sınıfından yalnız 91 örnek vardır, H6'da hiç yoktur. Bir model bu nedenle kişiyi değil evi tanıyarak eğitim kaybını düşürebilir.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig1_dataset_overview.pdf}
+\encaption{Dataset overview: class distribution per home, missing data, and one example record per class.}
+\label{fig:dataset}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\encaption{Samples per home. Classes are the number of people; the last three columns give the share of hub slots with data (\%).}
+\label{tab:dataset}
+\scriptsize\setlength{\tabcolsep}{3pt}
+\input{tables/dataset}
+\end{table}
+
+\subsection{Referans Etiket}
+Etiketler sensörlerden değil, sakinlerin giriş-çıkış kaydından gelir. Telefonun konum sınırı ve kâğıt liste karşılaştırılmış, misafirler eklenmiştir. Veri setinin yazarları evin dolu/boş bilgisini doğrulamış, kişi sayısını ise yalnız tahmin olarak yayımlamıştır \cite{jacoby2021dataset}. Dolayısıyla 1 ile 2+ ayrımındaki hataların bir bölümü etiketten kaynaklanabilir. Kişi sayısı (0--5) üç sınıfa indirgenmiştir, çünkü üç ve üzeri kişi yalnız üç evde bulunur ve ev bazlı bölmede ayrı bir sınıf olarak sınanamaz.
+
+\subsection{Ön İşleme ve Hizalama}
+Üç modalite ortak bir 10 saniyelik ızgaraya oturtulmuştur: $t$ etiketi $[t, t+10)$ penceresini temsil eder; görüntüden pencerenin ortasına en yakın kare alınır. Etiketli 1.311.925 pencereden dakikada bir pencere seçilmiş ve 218.655 örnek elde edilmiştir, çünkü ardışık pencereler neredeyse aynıdır. Adımlar ve öncesi/sonrası örnekleri Şekil~\ref{fig:prep}'dedir:
+\begin{itemize}
+\item \textbf{Temizleme:} Fiziksel olarak imkânsız okumalar (ör. \%100'ü aşan nem) ve arızalı bir nem sensörünün değerleri eksik sayılmıştır.
+\item \textbf{Boşluklar:} En çok bir dakikalık ortam boşlukları iki yanındaki ölçümle doğrusal doldurulmuştur; bu yüzden doldurulan bir değer en fazla bir dakika sonraki ölçümü içerebilir. Daha uzun boşluklar maskeyle işaretlenir.
+\item \textbf{Ses:} Çok çarpık zarf değerlerine $\log(1+x)$ uygulanmıştır.
+\item \textbf{Ölçekleme:} z-skoru için ortalama ve standart sapma her katta yalnız eğitim evlerinden hesaplanır; ortam ve ses değerleri $\pm10$'da kırpılır.
+\end{itemize}
+Eksik ölçüm sıfırla doldurulur; ortam ve ses modelleri ayrıca hangi değerin eksik olduğunu gösteren maskeyi alır. Karanlık kareler yayımlanan veride yoktur, bu nedenle görüntü geceleri sistematik olarak eksiktir. Tek okumalık sıcaklık sıçramaları (okumaların yaklaşık \%0,01'i) düzeltilmemiştir.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig2_preprocessing.pdf}
+\encaption{Preprocessing pipeline from raw recordings to model inputs, with before/after examples.}
+\label{fig:prep}
+\end{figure*}
+
+\subsection{Eğitim, Doğrulama ve Test Bölmesi}
+\label{sec:split}
+Aynı evin verisi hem eğitimde hem testte bulunursa model evi tanıyarak yüksek skor alabilir. Bu nedenle beş katlı çapraz doğrulamada bölme birimi evdir (Tablo~\ref{tab:folds}). Her katta test evinin dışında bir ev yalnız doğrulamaya ayrılmıştır: H5, H5 testteyken H4. H2 ve H6 birlikte test edilir, çünkü ikisi de tek kişiliktir. Doğrulama evi; öğrenme hızı, eğitim turu, kodlayıcı ve late füzyon ağırlığı seçiminde kullanılır; test evi hiçbir seçime girmez.
+
+\begin{table}[t]
+\centering
+\encaption{Outer folds and the encoder used in fusion, selected per fold on the validation home only.}
+\label{tab:folds}
+\scriptsize\setlength{\tabcolsep}{3pt}
+\input{tables/folds}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig3_overall_architecture.pdf}
+\encaption{Overall architecture: inputs, preprocessing, encoders, fusion alternatives and output.}
+\label{fig:overall}
+\end{figure*}
+
+\subsection{Görüntü Modelleri}
+Sistemin tamamı Şekil~\ref{fig:overall}'te, modellerin ayarları Tablo~\ref{tab:settings}'dedir. Beş kutunun kareleri $3\times3$'lük bir mozaiğe yerleştirilir ($96\times96$), $224\times224$ piksele büyütülür ve üç kanala kopyalanır; böylece üç model aynı girdiyi görür. Ağırlıklar ImageNet ön eğitiminden başlar ve bütün katmanlar eğitilir.
+\subsubsection{ResNet-50} Artık bağlantılı evrişimli ağdır \cite{he2016resnet} ve Transformer olmayan görüntü modelidir. Yerel kenar ve desenleri evrişimle yakalar.
+\subsubsection{ViT-S/16} Görüntüyü $16\times16$ piksellik parçalara böler ve parçalar arasındaki ilişkiyi dikkatle öğrenir \cite{dosovitskiy2020vit}.
+\subsubsection{Swin-T} Dikkati kayan yerel pencerelerde hesaplar ve ölçeği katman katman büyütür \cite{liu2021swin}.
+
+\subsection{Ortam Modelleri}
+Girdi son 30 dakikadır: 180 adım, beş kutunun beşer sensörü ve bunların maskeleri ($180\times50$). Modeller sıfırdan eğitilir.
+\subsubsection{TCN} Genişleyen nedensel evrişimler kullanır \cite{bai2018tcn}; Transformer olmayan modeldir. Yedi katmanın alıcı alanı 255 adımdır ve pencerenin tamamını kapsar.
+\subsubsection{PatchTST} Her kanalı 12 adımlık parçalara böler ve kanalları aynı Transformer'dan ayrı ayrı geçirir \cite{nie2022patchtst}. Kanallar son aşamada birleştirilir.
+\subsubsection{TST} Her zaman adımını bütün kanallarıyla tek bir parça (token) sayar \cite{zerveas2021tst}; kanallar arası ilişki baştan modele girer. Özgün çalışmadaki ön eğitim adımı kullanılmamıştır.
+
+\subsection{Ses Modelleri}
+Girdi, beş kutunun 10 saniyelik zarfı ve maskeleridir ($800\times10$). Mimariler ortamdakilerle aynıdır, yalnız dizinin uzunluğuna uyarlanmıştır.
+\subsubsection{TCN} Dokuz katmanla 1023 adımlık alıcı alana ulaşır ve 800 adımın tamamını görür.
+\subsubsection{PatchTST} 40 adımlık (0,5 saniye) parçalar kullanır.
+\subsubsection{TST} Dikkat maliyeti dizinin uzunluğunun karesiyle arttığı için önce dörtlü ortalama havuzlama uygular; 200 parça kalır.
+
+\begin{table*}[t]
+\centering
+\encaption{Model settings. Learning rates show the searched range; ``inherited'' means the rate selected for each encoder in the unimodal search. Parameter counts vary with the encoder selected per fold.}
+\label{tab:settings}
+\footnotesize
+\input{tables/settings}
+\end{table*}
+
+\subsection{Füzyon Yöntemleri}
+Early dışındaki füzyonlar, her katta doğrulama evinde en iyi olan kodlayıcıları kullanır (Tablo~\ref{tab:folds}). Böylece aynı kattaki intermediate, late ve gated füzyon aynı mimarileri birleştirir; late'te kodlayıcılar ayrı ayrı, ötekilerde birleşim katmanlarıyla birlikte eğitilir. Aşağıda $h_m$, $m$ modalitesinin 256 boyuta izdüşürülmüş özet vektörü, $p_m$ ise tek modalite modelinin sınıf olasılıklarıdır.
+
+\subsubsection{Early} Kodlayıcı yoktur (Şekil~\ref{fig:early}). Her modaliteden basit özetler çıkarılır: görüntüden 95 (ortalama, sapma, $4\times4$ küçük kare, maske), ortamdan 100 (son değer, 30 dakikalık değişim ve sapma, maske), sesten 20 özellik. Bunlar yan yana konup ortak bir çok katmanlı algılayıcıya verilir.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig4_early_fusion.pdf}
+\encaption{Early fusion: low-level features are concatenated before a shared network.}
+\label{fig:early}
+\end{figure}
+
+\subsubsection{Intermediate} Birleşme ara temsillerdedir (Şekil~\ref{fig:inter}). $T_m$, $m$ modalitesinin parça dizisi, $T_{\setminus m}$ öteki ikisinin birleşik dizisi olmak üzere
+\begin{equation}
+z_m = \mathrm{mean}\big(\mathrm{LN}(T_m + \mathrm{MHA}(T_m, T_{\setminus m}, T_{\setminus m}))\big)
+\end{equation}
+hesaplanır; $z_m$'ler yan yana konup sınıflandırılır.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig5_intermediate_fusion.pdf}
+\encaption{Intermediate fusion: tokens of each modality attend to the tokens of the other two.}
+\label{fig:inter}
+\end{figure}
+
+\subsubsection{Late} Yeni eğitim yapılmaz (Şekil~\ref{fig:late}). Tek modalite modellerinin olasılıkları ağırlıklı toplanır:
+\begin{equation}
+p = \textstyle\sum_m \alpha_m p_m, \quad \alpha_m \ge 0, \quad \sum_m \alpha_m = 1.
+\end{equation}
+$\alpha$, 0,05 adımlı ızgaradaki 231 aday arasından her katta doğrulama Macro-F1'ine göre seçilir. Ağırlık aynı doğrulama evinde arandığı için late füzyonun doğrulama skoru iyimserdir.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig6_late_fusion.pdf}
+\encaption{Late fusion: class probabilities of three separately trained models are averaged with validation-tuned weights.}
+\label{fig:late}
+\end{figure}
+
+\subsubsection{Gated} Ağırlıklar her örnek ve her boyut için öğrenilir (Şekil~\ref{fig:gated}):
+\begin{equation}
+g = \mathrm{softmax}_m\big(W[h_1;h_2;h_3]+b\big), \quad z = \textstyle\sum_m g_m \odot h_m .
+\end{equation}
+İki modalitede bu ifade $z = g\odot h_A + (1-g)\odot h_B$ biçimindeki sigmoid kapıya eşittir. Eksik sayılan modalitenin ağırlığı sıfırlanır. Kapı değerleri modelin iç ağırlığıdır, nedensel bir açıklama olarak yorumlanmamalıdır.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig7_gated_fusion.pdf}
+\encaption{Gated fusion: a learned gate weights the three modality embeddings element-wise.}
+\label{fig:gated}
+\end{figure}
+
+Early, intermediate ve gated eğitiminde her modalite 0,1 olasılıkla gizlenir; aynı örnekte en çok biri gizlenir \cite{neverova2016moddrop}.
+
+\section{Deney Düzeni}
+\subsection{Eğitim Ayarları}
+Eğitimler Google Colab'da NVIDIA L4 GPU ile, PyTorch kullanılarak yapılmıştır. Kayıp, sınıf ağırlıklı çapraz entropidir; ağırlıklar eğitim evlerinden hesaplanır. AdamW \cite{loshchilov2017adamw} (ağırlık azaltma 0,05), OneCycle öğrenme hızı takvimi \cite{smith2017onecycle} (ilk \%10 ısınma) ve gradyan kırpma (1,0) kullanılmıştır. Yığın boyutu görüntü içeren kodlayıcılı modellerde 128, diğerlerinde 256'dır. Bir tur, eğitim evlerinden rastgele 12.000 örnektir; her model 20 tur eğitilir ve doğrulama evinde en yüksek Macro-F1'i veren turun ağırlıkları kullanılır. Veri çeşitlendirme yapılmamıştır. Rastgelelik tohumu kat numarasına göre 42--46'dır ve her ayar bir kez eğitilmiştir.
+
+\subsection{Hiperparametre Seçimi}
+Tek modalite modelleri ve early füzyon için dört öğrenme hızı denenmiştir. En iyi değer aralığın ucundaysa o katta bir adım daha denenmiştir. Kodlayıcılı füzyonlarda her kodlayıcı kendi seçilmiş hızını, yeni katmanlar $10^{-3}$'ü alır; hepsinin $\times1$ ve $\times0{,}3$ ölçekli iki ayarı karşılaştırılmıştır. Bu eşitsizlik tek modalite modellerinin lehine olabilir. Toplam 300 eğitim yaklaşık 31 GPU saati sürmüştür.
+
+Buradaki eğitim takvimi ikinci sürümdür. İlk turda öğrenme hızı takvimi, eğitimlerin gerçekte sürdüğünden uzun bir süreye kurulmuştu. Hata, ilk test sonuçları görüldükten sonra bulunmuş ve bütün modeller baştan eğitilmiştir. Yeni düzenin ana sonuç olacağı yeni eğitimden önce yazılı olarak kararlaştırılmıştır.
+
+\subsection{Ölçütler ve Referanslar}
+Ana ölçüt, beş katın Macro-F1 ortalamasıdır; sınıf payları evden eve değiştiği için doğruluk tek başına yanıltıcıdır. Bir katta örneklerin \%1'inden azını oluşturan sınıf o katın ortalamasına girmez; bu kural yalnız beşinci katı (H2+H6) etkiler ve orada 2+ sınıfı dışarıda kalır. Ek olarak doğruluk, dengeli doğruluk, ağırlıklı F1, ROC-AUC ve PR-AUC verilir. İki referans vardır: üç sınıfı eşit olasılıkla seçen rastgele tahmin ve yalnız günün saatini kullanan lojistik regresyon. Saat, derin modellerin girdisinde yoktur; bu karar Bölüm~\ref{sec:discussion}'da tartışılır.
+
+\subsection{Ablasyonlar}
+Her ablasyonda tek bir bileşen değişir. \textbf{A1:} gated füzyonun üçlü, ikili ve tekli modalite sürümleri. \textbf{A2:} çapraz dikkat yerine özet vektörlerin yan yana konması. \textbf{A3:} öğrenilen kapı yerine eşit ağırlık. \textbf{A5:} late füzyonda seçilmiş yerine eşit $\alpha$. Dayanıklılık testinde (\textbf{R1}) eğitilmiş gated modelden test sırasında bir modalite çıkarılır.
+
+\subsection{İstatistiksel Plan}
+\label{sec:stats}
+Ardışık dakikalar bağımsız olmadığı için satırlar değil günler yeniden örneklenmiştir; bu, blok bootstrap yaklaşımının \cite{kunsch1989block} bir uyarlamasıdır. Macro-F1 farkının \%95 güven aralığı, her evin günlerini 2000 kez eşleştirilmiş olarak yeniden çekerek bulunur. $p$ değeri, iki modelin tahminlerini rastgele günlerde değiştiren 2000 tekrarlı permütasyon testinden gelir. Holm düzeltmesi \cite{holm1979} her karşılaştırma ailesinde ayrı uygulanır. McNemar testi \cite{mcnemar1947} bağımsız örnek varsaydığından yalnız keşifseldir.
+
+Ana aile (dört füzyon ile en iyi tek modalite, A2, A3), A1 ve A5 karşılaştırmaları (toplam 13), ikinci sürümdeki füzyonların test sonuçlarından önce belirlenmiştir. Permütasyon testi ise ortalama skorlar bilinirken, gerçek farklara değil sahte veriye bakılarak seçilmiştir. Karşılaştırılan en iyi modeller doğrulama skoruyla seçilmiştir. Yalnız-saat modeliyle yapılan iki karşılaştırma sonradan eklenmiştir ve keşifseldir. Güven aralığı ile $p$ farklı yöntemlerden geldiği için sınırda sonuçlarda ayrışabilir. Yeniden örneklenen birim gündür, ev değildir; sonuçlar bu altı evin ötesine istatistiksel olarak genellenemez.
+
+\section{Bulgular}
+\label{sec:results}
+% TODO 5.1 Görüntü, 5.2 Ortam, 5.3 Ses, 5.4 Füzyon, 5.5 Ablasyon, 5.6 İstatistik, 5.7 Hata analizi, 5.8 Dayanıklılık
+
+\section{Tartışma}
+\label{sec:discussion}
+% TODO
+
+% TODO \section{Sonuç}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+% TODO Ekler: kat sonuçları, seçilen hiperparametreler, ilk eğitim turunun (P2) sonuçları, katkı beyanı, veri/kod erişimi
+\end{document}

@@ -1,0 +1,23 @@
+% src/paper_tables.py üretir, elle değiştirme
+\begin{tabular}{@{}llllrl@{}}
+\toprule
+Model & Type & Input & Configuration & Params (M) & Learning rates \\
+\midrule
+Image -- ResNet-50 & CNN & $3\times224\times224$ & ImageNet pre-trained (timm) & 23.51 & $10^{-5}$--$3\cdot10^{-4}$ \\
+Image -- ViT-S/16 & Transformer & $3\times224\times224$ & ImageNet pre-trained (timm) & 21.67 & $10^{-5}$--$3\cdot10^{-4}$ \\
+Image -- Swin-T & Transformer & $3\times224\times224$ & ImageNet pre-trained (timm) & 27.52 & $10^{-5}$--$3\cdot10^{-4}$ \\
+\midrule
+Environment -- TCN & Conv. & $180\times50$ & 7 dilated causal layers, $k=3$, $d=64$ & 0.08 & $10^{-4}$--$3\cdot10^{-3}$ \\
+Environment -- PatchTST & Transformer & $180\times50$ & 3 layers, 4 heads, $d=128$, patch 12 & 1.42 & $10^{-4}$--$3\cdot10^{-3}$ \\
+Environment -- TST & Transformer & $180\times50$ & 3 layers, 4 heads, $d=128$, 180 tokens & 0.62 & $10^{-4}$--$3\cdot10^{-3}$ \\
+\midrule
+Audio -- TCN & Conv. & $800\times10$ & 9 dilated causal layers, $k=3$, $d=64$ & 0.10 & $10^{-4}$--$3\cdot10^{-3}$ \\
+Audio -- PatchTST & Transformer & $800\times10$ & 3 layers, 4 heads, $d=128$, patch 40 & 0.77 & $10^{-4}$--$3\cdot10^{-3}$ \\
+Audio -- TST & Transformer & $800\times10$ & 3 layers, 4 heads, $d=128$, 200 tokens & 0.62 & $10^{-4}$--$3\cdot10^{-3}$ \\
+\midrule
+Fusion -- Early & MLP & 95+100+20 features & 2 hidden layers, 256 units & 0.12 & $10^{-4}$--$3\cdot10^{-3}$ \\
+Fusion -- Intermediate & Cross-attention & 3 encoder outputs & 4 heads, $d=256$, residual + LayerNorm & 22.78--25.73 & inherited, $\times\{1, 0.3\}$ \\
+Fusion -- Late & Weighted average & 3 class probabilities & $\alpha$ grid with step 0.05 (231 candidates) & 21.85--24.37 & -- \\
+Fusion -- Gated & Softmax gate & 3 encoder outputs & element-wise gate, $d=256$ & 22.58--25.52 & inherited, $\times\{1, 0.3\}$ \\
+\bottomrule
+\end{tabular}
