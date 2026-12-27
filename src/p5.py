@@ -367,14 +367,21 @@ def run(scen, cfg, k, v, meta, B):
 
 
 def overfit(cfg, meta, B, n=512, evals=200):
-    """Ezber testi: öğrenme yolu doğruysa ağ 512 örneği ezberleyebilmeli (≥ %95). Tahmin dosyası yazmaz."""
+    """Ezber testi: öğrenme yolu doğruysa ağ 512 örneği ezberleyebilmeli (≥ %95). Tahmin dosyası yazmaz.
+    Ölçüt, modelin sensörlerinden en az biri son 30 dakikada ölçülmüş örneklerdir (G-15): hiç karesi olmayan örneklerde
+    görüntü modelinin elinde yalnız saat vardır, onları ezberlemesi beklenmez. İki grup ayrı yazdırılır."""
     tr = np.sort(np.random.default_rng(TR.SEED).choice(split(meta, "yeni", 0, "H5")[0], n, replace=False))
     torch.manual_seed(TR.SEED); net = Net(**CFG[cfg]).to(DEV); t0 = time.time()
     hist = fit(net, B, meta, tr, 0, evals, n, lambda _: None)
     y, home = meta["y"].to_numpy()[tr], meta["home"].astype(str).to_numpy()[tr]
-    acc = float(((predict(net, B, tr) * TR.home_balance(home, y)[1]).argmax(1) == y).mean())
+    hit = (predict(net, B, tr) * TR.home_balance(home, y)[1]).argmax(1) == y
+    i, lag = torch.from_numpy(tr).to(DEV)[:, None], torch.arange(net.hist, device=DEV)
+    seen = lag <= B["age"][i]
+    info = sum((B[m + "_ok"][(i - lag).clamp(min=0)].any(-1) & seen).any(1) for m in net.hub).cpu().numpy() > 0
+    acc = float(hit[info].mean())
     t1 = time.time(); predict(net, B, np.flatnonzero(meta["home"].to_numpy() == "H5"))      # yalnız süre ölçümü, skor hesaplanmaz
-    print(f"ezber: {cfg}  doğruluk {acc:.3f}  kayıp {hist[0]:.3f} → {hist[-1]:.3f}  {(t1 - t0) / evals / -(-n // BS):.3f} sn/adım, "
+    print(f"ezber: {cfg}  doğruluk {acc:.3f} (ölçümü olan {info.sum()} örnek)  ölçümsüz {(~info).sum()} örnekte "
+          f"{hit[~info].mean() if (~info).any() else float('nan'):.3f}  kayıp {hist[0]:.3f} → {hist[-1]:.3f}  {(t1 - t0) / evals / -(-n // BS):.3f} sn/adım, "
           f"H5 tahmini {time.time() - t1:.1f} sn  {'GEÇTİ' if acc >= .95 else 'KALDI'}", flush=True)
     return acc >= .95
 
