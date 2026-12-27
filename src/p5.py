@@ -145,6 +145,15 @@ def load(pack=D.PACK, dev=DEV):
 
 # ---------------------------------------------------------------- model
 
+class GroupNorm(nn.GroupNorm):
+    """Aynı normalizasyon, girdinin kendi sayı biçiminde. PyTorch bu katmanı otomatik karma duyarlıkta 32 bite çevirip geri
+    çeviriyordu; adım süresinin üçte biri buna gidiyordu (L4'te 0,199 → 0,138 sn/adım)."""
+
+    def forward(self, x):
+        with torch.autocast(x.device.type, enabled=False):
+            return F.group_norm(x, self.num_groups, self.weight.to(x.dtype), self.bias.to(x.dtype), self.eps)
+
+
 class FrameNet(nn.Module):
     """Tek kameranın tek dakikası (2 kanal: arka plandan fark, önceki dakikadan fark) → 64 sayılık özet + 'karede insan'
     olasılığı. Uzamsal havuzlama en yüksek değerle: insan karenin küçük bir yerindedir, ortalama onu silerdi."""
@@ -152,7 +161,7 @@ class FrameNet(nn.Module):
     def __init__(self):
         super().__init__()
         c = (2, 32, 64, 128)
-        self.conv = nn.Sequential(*[m for a, b in zip(c, c[1:]) for m in (nn.Conv2d(a, b, 3, 2, 1), nn.GroupNorm(8, b), nn.GELU())])
+        self.conv = nn.Sequential(*[m for a, b in zip(c, c[1:]) for m in (nn.Conv2d(a, b, 3, 2, 1), GroupNorm(8, b), nn.GELU())])
         self.emb, self.person = nn.Sequential(nn.Linear(128, W), nn.GELU()), nn.Linear(W, 1)
 
     def forward(self, x):
