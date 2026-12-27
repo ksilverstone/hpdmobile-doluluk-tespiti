@@ -1,6 +1,7 @@
 # P5: son eğitim turu
 
-**Durum (2026-12-27):** kod yazıldı, denetimleri Colab'da. Asıl eğitim başlamadı; ayrıca onay ister.
+**Durum (2026-12-27):** denetimler (Z1) Colab'da geçti (G-71). Asıl eğitim (Z2) başlamadı; ayrıca onay ister.
+Tahmin: L4'te yaklaşık 6 saat, 16 Colab birimi.
 Kod: `src/p5.py`, denetim: `src/p5_check.py`, çalıştırma: `notebooks/colab_runner.ipynb` Aşama Z1 ve Z2. Kayıt: G-70.
 
 ## Neden bir tur daha
